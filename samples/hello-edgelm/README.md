@@ -48,7 +48,7 @@ dependencies {
 }
 ```
 
-No `AndroidManifest.xml` changes — the SDK merges the `ai.edgelm.permission.USE_RUNTIME`
+No `AndroidManifest.xml` changes — the SDK merges the `ai.edgelm.tw.permission.USE_RUNTIME`
 permission and the runtime package `<queries>` for you.
 
 **2. Call it** (the heart of [`MainActivity.kt`](app/src/main/java/com/example/helloedgelm/MainActivity.kt)):

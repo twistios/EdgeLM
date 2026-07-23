@@ -32,7 +32,7 @@ dependencies {
 ```
 
 The `:contract` (AIDL/Binder types) comes in transitively. **No manifest changes
-needed** — the SDK declares the `ai.edgelm.permission.USE_RUNTIME` permission and the
+needed** — the SDK declares the `ai.edgelm.tw.permission.USE_RUNTIME` permission and the
 package `<queries>` for you via manifest merge.
 
 > minSdk 26 · the SDK is tiny (Binder client + coroutines); all the heavy lifting

@@ -19,7 +19,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "ai.edgelm.runtime"   // the SDK binds to this package
+        applicationId = "ai.edgelm.runtime.tw"   // the SDK binds to this package
         minSdk = 26
         targetSdk = 35                         // Play requires API 35+ (Android 15)
         versionCode = 15                       // set to (last uploaded to Play) + 1 before shipping

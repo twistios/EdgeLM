@@ -3,7 +3,7 @@
 
     <!--
       Note what's NOT here: no <queries> and no <uses-permission>. The EdgeLM SDK
-      contributes both (ai.edgelm.permission.USE_RUNTIME + the runtime <package>
+      contributes both (ai.edgelm.tw.permission.USE_RUNTIME + the runtime <package>
       visibility query) through manifest merge. A consumer app declares nothing
       special to talk to the shared runtime.
     -->

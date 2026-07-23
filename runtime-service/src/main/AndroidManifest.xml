@@ -22,19 +22,19 @@
          at install and visible on the app's Play listing (auditable, no ecosystem
          friction). Per-app user consent can layer on top later. -->
     <permission
-        android:name="ai.edgelm.permission.USE_RUNTIME"
+        android:name="ai.edgelm.tw.permission.USE_RUNTIME"
         android:protectionLevel="normal"
         android:label="Use on-device AI (EdgeLM)"
         android:description="@string/perm_use_runtime_desc" />
 
     <!-- The runtime app itself binds its own service (status screen), so it holds
          the permission too. -->
-    <uses-permission android:name="ai.edgelm.permission.USE_RUNTIME" />
+    <uses-permission android:name="ai.edgelm.tw.permission.USE_RUNTIME" />
 
     <application
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
-        android:label="EdgeLM Runtime"
+        android:label="EdgeLM Runtime Tw"
         android:allowBackup="false">
 
         <!-- LiteRT-LM GPU (OpenCL) backend needs these vendor libs at runtime (Phase B).
@@ -48,14 +48,14 @@
           page cache — the crux of the Phase 0 thesis.
 
           exported=true so other apps' processes can bind, but android:permission
-          gates every bind: only callers holding ai.edgelm.permission.USE_RUNTIME
+          gates every bind: only callers holding ai.tw.edgelm.permission.USE_RUNTIME
           get through. The OS enforces this before onBind is ever reached.
         -->
         <service
             android:name="ai.edgelm.service.EdgeLMService"
             android:process=":core"
             android:exported="true"
-            android:permission="ai.edgelm.permission.USE_RUNTIME"
+            android:permission="ai.edgelm.tw.permission.USE_RUNTIME"
             android:foregroundServiceType="specialUse"
             android:stopWithTask="false">
             <!-- No standard FGS type fits a shared, general-purpose on-device
