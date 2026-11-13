@@ -135,7 +135,10 @@ dependencies {
     // allowlist + learned GPU verdict + picker filter, so it's only ever offered on devices where
     // it can run (Adreno). NOTE: this AAR bundles LiteRT's native libs and increases APK size —
     // acceptable trade for shipping the GPU path; revisit a feature module if Play size limits bite.
-    implementation("com.google.ai.edge.litertlm:litertlm-android:latest.release")
+    // Pinned to 0.16.1: 0.17.0+ bump transitive kotlin-reflect/kotlin-stdlib to 2.4.0, which the
+    // project's Kotlin 2.2.x compiler cannot read (metadata 2.4.0 > max 2.3.0). latest.release
+    // currently resolves to 0.19.1 (stdlib 2.4.0) and breaks the build.
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.16.1")
 
     // Pure-JVM unit tests (engine routing / artifact selection — no device or native lib).
     // Run with: ./gradlew :runtime-service:testDebugUnitTest
