@@ -61,7 +61,7 @@ class CapabilityBroker(private val appContext: Context) {
         VISION("vision", "ai.edgelm.tw.VISION", Risk.LOW),
         AUDIO("audio", "ai.edgelm.tw.AUDIO", Risk.LOW),
         /** Run inference while NOT the foreground app (battery-abuse vector → consent). */
-        BACKGROUND_INFERENCE("background_inference", "ai.edgelm.BACKGROUND_INFERENCE", Risk.HIGH);
+        BACKGROUND_INFERENCE("background_inference", "ai.edgelm.tw.BACKGROUND_INFERENCE", Risk.HIGH);
 
         companion object {
             fun byId(id: String?): Capability? = entries.firstOrNull { it.id == id }

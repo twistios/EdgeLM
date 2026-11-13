@@ -21,7 +21,7 @@ consent-aware capability control that the OS permission model alone can't expres
 | `chat` | `ai.edgelm.CHAT` | LOW | grant-on-first-use |
 | `embed` | `ai.edgelm.EMBED` | LOW | grant-on-first-use |
 | `vision` | `ai.edgelm.VISION` | LOW | grant-on-first-use |
-| `background_inference` | `ai.edgelm.BACKGROUND_INFERENCE` | HIGH | explicit consent |
+| `background_inference` | `ai.edgelm.tw.BACKGROUND_INFERENCE` | HIGH | explicit consent |
 
 ## The rule
 

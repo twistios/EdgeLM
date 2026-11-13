@@ -528,7 +528,7 @@ EdgeLM.<span class="fn">models</span>().<span class="fn">observe</span> { catalo
   <pre><span class="pre-label">AndroidManifest.xml</span>&lt;uses-permission android:name=<span class="st">"ai.edgelm.CHAT"</span> /&gt;
 &lt;uses-permission android:name=<span class="st">"ai.edgelm.EMBED"</span> /&gt;
 &lt;uses-permission android:name=<span class="st">"ai.edgelm.VISION"</span> /&gt;
-&lt;uses-permission android:name=<span class="st">"ai.edgelm.BACKGROUND_INFERENCE"</span> /&gt;  <span class="cm">// higher-scrutiny</span>
+&lt;uses-permission android:name=<span class="st">"ai.edgelm.tw.BACKGROUND_INFERENCE"</span> /&gt;  <span class="cm">// higher-scrutiny</span>
 &lt;edgelm:capability model-class=<span class="st">"llm.small"</span> max-context=<span class="st">"8k"</span> /&gt;</pre>
   <div class="grid g2">
     <div class="card"><h4>Who approves what</h4><p>Low-risk read-only capabilities (CHAT, EMBED with the app's own data) are grant-on-first-use with a clear prompt. High-risk ones (BACKGROUND_INFERENCE, plugin access to Calendar/Files, cloud fallback) require explicit, revocable, per-app consent — surfaced in a system "AI permissions" page.</p></div>
