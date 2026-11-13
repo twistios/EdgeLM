@@ -87,8 +87,8 @@ object EdgeLM {
     //
     // Your app must declare the matching capability in ITS manifest (the SDK only
     // declares CHAT for you):
-    //   <uses-permission android:name="ai.edgelm.VISION" />
-    //   <uses-permission android:name="ai.edgelm.AUDIO" />
+    //   <uses-permission android:name="ai.edgelm.tw.VISION" />
+    //   <uses-permission android:name="ai.edgelm.tw.AUDIO" />
     // Both are grant-on-first-use, so there's no consent screen to launch.
 
     /**
@@ -141,7 +141,7 @@ object EdgeLM {
      *     }
      *
      * Your app must hold Android's `RECORD_AUDIO` (request it as usual — the SDK
-     * deliberately does not declare it for you) plus `ai.edgelm.AUDIO`.
+     * deliberately does not declare it for you) plus `ai.edgelm.tw.AUDIO`.
      *
      * **Latency is one utterance, not one word** (typically 1–3 s). mtmd audio models have
      * no streaming encoder, so the runtime cuts the stream at natural pauses and transcribes

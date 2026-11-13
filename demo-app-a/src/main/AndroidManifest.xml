@@ -7,8 +7,8 @@
       the app states, visibly and auditably, that it will look at images / listen to audio).
       Both are grant-on-first-use, so no consent screen appears.
     -->
-    <uses-permission android:name="ai.edgelm.VISION" />
-    <uses-permission android:name="ai.edgelm.AUDIO" />
+    <uses-permission android:name="ai.edgelm.tw.VISION" />
+    <uses-permission android:name="ai.edgelm.tw.AUDIO" />
 
     <!-- Android's own mic permission — needed to capture the WAV we hand to EdgeLM.
          Nothing leaves the device: the audio goes over a pipe to the local runtime. -->

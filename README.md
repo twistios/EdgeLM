@@ -145,8 +145,8 @@ opt-in — declare only what you use, because an app that never touches images s
 advertise that it might:
 
 ```xml
-<uses-permission android:name="ai.edgelm.VISION" />
-<uses-permission android:name="ai.edgelm.AUDIO" />
+<uses-permission android:name="ai.edgelm.tw.VISION" />
+<uses-permission android:name="ai.edgelm.tw.AUDIO" />
 <uses-permission android:name="android.permission.RECORD_AUDIO" />
 ```
 

@@ -57,9 +57,9 @@ class CapabilityBroker(private val appContext: Context) {
      */
     enum class Capability(val id: String, val permission: String, val risk: Risk) {
         CHAT("chat", "ai.edgelm.CHAT", Risk.LOW),
-        EMBED("embed", "ai.edgelm.EMBED", Risk.LOW),
-        VISION("vision", "ai.edgelm.VISION", Risk.LOW),
-        AUDIO("audio", "ai.edgelm.AUDIO", Risk.LOW),
+        EMBED("embed", "ai.edgelm.tw.EMBED", Risk.LOW),
+        VISION("vision", "ai.edgelm.tw.VISION", Risk.LOW),
+        AUDIO("audio", "ai.edgelm.tw.AUDIO", Risk.LOW),
         /** Run inference while NOT the foreground app (battery-abuse vector → consent). */
         BACKGROUND_INFERENCE("background_inference", "ai.edgelm.BACKGROUND_INFERENCE", Risk.HIGH);
 

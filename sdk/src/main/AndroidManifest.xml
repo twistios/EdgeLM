@@ -22,10 +22,10 @@
       for every consumer via manifest merge (grant-on-first-use means no prompt) —
       keeping the "one import, five minutes to first token" promise. Apps that use
       higher-risk capabilities declare those themselves:
-        <uses-permission android:name="ai.edgelm.BACKGROUND_INFERENCE" />  (consent-gated)
-        <uses-permission android:name="ai.edgelm.VISION" />   (EdgeLM.caption)
-        <uses-permission android:name="ai.edgelm.AUDIO" />    (EdgeLM.transcribe)
-        <uses-permission android:name="ai.edgelm.EMBED" />
+        <uses-permission android:name="ai.edgelm.tw.BACKGROUND_INFERENCE" />  (consent-gated)
+        <uses-permission android:name="ai.edgelm.tw.VISION" />   (EdgeLM.caption)
+        <uses-permission android:name="ai.edgelm.tw.AUDIO" />    (EdgeLM.transcribe)
+        <uses-permission android:name="ai.edgelm.tw.EMBED" />
       VISION/AUDIO are grant-on-first-use like CHAT, but they are NOT merged in for you:
       an app that never touches images or the mic shouldn't advertise that it might.
     -->

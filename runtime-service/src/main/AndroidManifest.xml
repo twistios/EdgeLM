@@ -55,19 +55,19 @@
          top (grant-on-first-use for low-risk; explicit consent for high-risk). An
          app must <uses-permission> the matching capability before the broker allows
          it — declaration is necessary but not sufficient. -->
-    <permission android:name="ai.edgelm.CHAT" android:protectionLevel="normal"
+    <permission android:name="ai.edgelm.tw.CHAT" android:protectionLevel="normal"
         android:label="On-device AI chat (EdgeLM)"
         android:description="@string/perm_chat_desc" />
-    <permission android:name="ai.edgelm.EMBED" android:protectionLevel="normal"
+    <permission android:name="ai.edgelm.tw.EMBED" android:protectionLevel="normal"
         android:label="On-device AI embeddings (EdgeLM)"
         android:description="@string/perm_embed_desc" />
-    <permission android:name="ai.edgelm.VISION" android:protectionLevel="normal"
+    <permission android:name="ai.edgelm.tw.VISION" android:protectionLevel="normal"
         android:label="On-device AI vision (EdgeLM)"
         android:description="@string/perm_vision_desc" />
-    <permission android:name="ai.edgelm.AUDIO" android:protectionLevel="normal"
+    <permission android:name="ai.edgelm.tw.AUDIO" android:protectionLevel="normal"
         android:label="On-device AI speech (EdgeLM)"
         android:description="@string/perm_audio_desc" />
-    <permission android:name="ai.edgelm.BACKGROUND_INFERENCE" android:protectionLevel="normal"
+    <permission android:name="ai.edgelm.tw.BACKGROUND_INFERENCE" android:protectionLevel="normal"
         android:label="Background on-device AI (EdgeLM)"
         android:description="@string/perm_background_desc" />
 
