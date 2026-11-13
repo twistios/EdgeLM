@@ -29,6 +29,6 @@
       VISION/AUDIO are grant-on-first-use like CHAT, but they are NOT merged in for you:
       an app that never touches images or the mic shouldn't advertise that it might.
     -->
-    <uses-permission android:name="ai.edgelm.CHAT" />
+    <uses-permission android:name="ai.edgelm.tw.CHAT" />
 </manifest>
 

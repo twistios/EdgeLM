@@ -23,7 +23,7 @@ KV paging, Hub v1, CLI. HTTP shim + SDK + system app already shipped in Phase 0.
 ## No-regression notes
 
 - Cross-app sharing (Phase 0, validated): demo apps rely on SDK manifest merge, which
-  now also contributes `ai.edgelm.CHAT`; grant-on-first-use means they run with no new
+  now also contributes `ai.edgelm.tw.CHAT`; grant-on-first-use means they run with no new
   prompt. The single-inference hot path is unchanged.
 - The permission gate runs on the Binder thread (correct UID); denials return via
   `onError`, never crash the shared service.
@@ -31,7 +31,7 @@ KV paging, Hub v1, CLI. HTTP shim + SDK + system app already shipped in Phase 0.
 
 ## Device verification checklist (build required)
 
-1. **Broker deny path** — an app that does *not* declare `ai.edgelm.CHAT` is rejected
+1. **Broker deny path** — an app that does *not* declare `ai.edgelm.tw.CHAT` is rejected
    with a clear `onError`; one that does declare it runs (auto-granted).
 2. **Consent** — `EdgeLM.permissions().request(ctx, CAP_BACKGROUND_INFERENCE)` shows the
    consent screen; a BATCH/BACKGROUND submit before consent is denied, after is allowed.

@@ -35,7 +35,7 @@ Reopen the app, infer from the demo app → expect the stream to fail with
 `granted`) to restore. This proves the gate actually blocks a denied caller.
 
 > Deny-by-non-declaration is also covered structurally: an app that never lists
-> `<uses-permission android:name="ai.edgelm.CHAT"/>` is rejected with "app does not
+> `<uses-permission android:name="ai.edgelm.tw.CHAT"/>` is rejected with "app does not
 > declare…". The SDK merges CHAT, so to see this you'd need an app that binds without
 > the SDK (or strips CHAT with `tools:node="remove"`).
 

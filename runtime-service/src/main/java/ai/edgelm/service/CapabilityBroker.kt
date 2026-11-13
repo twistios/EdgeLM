@@ -17,7 +17,7 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * Two things must both hold for a capability to be allowed:
  *   1. **Declared intent** — the app lists the matching `<uses-permission>` in its
- *      manifest (e.g. `ai.edgelm.CHAT`). This is auditable on the Play listing and
+ *      manifest (e.g. `ai.edgelm.tw.CHAT`). This is auditable on the Play listing and
  *      is how an app states, up front and visibly, what it intends to use.
  *   2. **Granted** — EdgeLM's grant store says GRANTED for that (package, capability).
  *      Low-risk capabilities are *grant-on-first-use* (auto-granted the first time,
@@ -56,7 +56,7 @@ class CapabilityBroker(private val appContext: Context) {
      * declare to signal intent; [risk] drives the default grant policy.
      */
     enum class Capability(val id: String, val permission: String, val risk: Risk) {
-        CHAT("chat", "ai.edgelm.CHAT", Risk.LOW),
+        CHAT("chat", "ai.edgelm.tw.CHAT", Risk.LOW),
         EMBED("embed", "ai.edgelm.tw.EMBED", Risk.LOW),
         VISION("vision", "ai.edgelm.tw.VISION", Risk.LOW),
         AUDIO("audio", "ai.edgelm.tw.AUDIO", Risk.LOW),

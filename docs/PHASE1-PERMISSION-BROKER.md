@@ -28,7 +28,7 @@ consent-aware capability control that the OS permission model alone can't expres
 A capability is **allowed** iff **both** hold:
 
 1. **Declared intent** — the calling app lists `<uses-permission android:name="ai.edgelm.<CAP>"/>`
-   (auditable on its Play listing). The SDK declares `ai.edgelm.CHAT` for every
+   (auditable on its Play listing). The SDK declares `ai.edgelm.tw.CHAT` for every
    consumer via manifest merge, so the common case needs zero app work.
 2. **Granted** — the broker's grant store says GRANTED. Low-risk capabilities are
    auto-granted the first time (recorded + revocable). High-risk return
@@ -77,4 +77,4 @@ AIDL additions are **append-only** (`hasCapability`, `capabilityNeedsConsent`) �
 - **System "AI permissions" settings screen**: `broker.allGrants()` exposes the data;
   the settings UI (revoke anything) is a small follow-up.
 - **On-device verification**: the sandbox can't build the NDK/Gradle app — compile +
-  smoke-test the deny path (an app without `ai.edgelm.CHAT`) on device.
+  smoke-test the deny path (an app without `ai.edgelm.tw.CHAT`) on device.

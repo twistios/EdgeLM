@@ -72,7 +72,7 @@
         android:description="@string/perm_background_desc" />
 
     <!-- The runtime app holds CHAT itself (its Playground uses the shared engine). -->
-    <uses-permission android:name="ai.edgelm.CHAT" />
+    <uses-permission android:name="ai.edgelm.tw.CHAT" />
 
     <application
         android:name="ai.edgelm.runtime.EdgeLMApp"
