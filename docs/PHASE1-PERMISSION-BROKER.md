@@ -8,7 +8,7 @@ you cannot safely admit non-partner apps to a shared runtime without it.
 
 | Layer | Enforced by | Decides |
 |-------|-------------|---------|
-| `ai.edgelm.permission.USE_RUNTIME` | **OS**, at `bindService` (manifest `android:permission`) | May this app talk to the runtime *at all*? |
+| `ai.edgelm.tw.permission.USE_RUNTIME` | **OS**, at `bindService` (manifest `android:permission`) | May this app talk to the runtime *at all*? |
 | `CapabilityBroker` | **EdgeLM**, per request | Which *capabilities* (chat / embed / vision / background) may it use? |
 
 The OS gate is binary and install-time. The broker adds identity-bound, revocable,
