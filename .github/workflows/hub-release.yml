@@ -1,0 +1,100 @@
+# Build EdgeLM Hub for all three desktop platforms and attach the installers to a GitHub
+# Release.
+#
+# Why CI rather than a local `npm run dist`: electron-builder can only produce a Windows
+# NSIS installer on Windows and a macOS DMG on macOS. Building locally gets you exactly one
+# platform — whichever machine you happen to be on.
+#
+# Triggered by a tag so Hub releases version independently of the Android runtime, which
+# ships through Play on its own schedule:
+#   git tag hub-v0.1.0 && git push origin hub-v0.1.0
+name: Hub desktop release
+
+on:
+  push:
+    tags: ["hub-v*"]
+  workflow_dispatch:      # lets you produce installers without cutting a tag
+
+# GITHUB_TOKEN is read-only by default on new repos, which fails the release upload with
+# "403 Resource not accessible by integration". contents:write is the minimum that fixes it.
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false    # a macOS failure shouldn't discard a good Windows build
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: hub-desktop
+
+    steps:
+      - uses: actions/checkout@v4
+        # No submodules: the Hub is pure Electron and never touches llama.cpp or whisper.cpp.
+        # Cloning them here would add gigabytes to every job for nothing.
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: hub-desktop/package-lock.json
+
+      - run: npm ci
+
+      # Rasterise the icon in CI so a binary PNG never has to live in git. sharp reads SVG
+      # directly (librsvg) — no headless browser, unlike svgexport.
+      # Source lives in assets/, NOT build/: the repo-wide .gitignore has an unanchored
+      # `build/` rule for Gradle outputs, so anything under hub-desktop/build/ never reaches
+      # CI at all. That failed the first run with "Input file is missing".
+      - name: Generate icon.png from the SVG master
+        run: |
+          npm i --no-save sharp
+          node -e "require('sharp')('assets/icon.svg').resize(1024,1024).png().toFile('assets/icon.png')"
+
+      # --publish never, always. electron-builder derives its release tag from the
+      # package.json VERSION (v0.1.0), not from the tag that triggered the run (hub-v0.1.0) —
+      # so letting it publish would create a differently-named release, and the three matrix
+      # jobs would race to create it. The upload step below attaches to the real tag instead.
+      - name: Build installers
+        env:
+          # No Apple Developer cert in CI; without this electron-builder fails on macOS
+          # rather than producing an unsigned build.
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        # Version PINNED. `npx electron-builder` resolves to whatever is latest at run time,
+        # so an upstream release can break a build that passed yesterday — and its config
+        # schema is strict, rejecting keys that were valid in earlier versions.
+        run: npx --yes electron-builder@26.15.3 --publish never
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            hub-desktop/dist/*.exe
+            hub-desktop/dist/*.dmg
+            hub-desktop/dist/*.AppImage
+          fail_on_unmatched_files: false
+          body: |
+            EdgeLM Hub — desktop console for the on-device runtime.
+
+            Connects over `adb forward` to a phone running the EdgeLM Runtime app:
+            pull models, watch throughput, test chat/vision/speech, and read the device log.
+
+            **These builds are unsigned.** Windows SmartScreen will warn on first run
+            (More info → Run anyway). macOS will refuse until you right-click → Open, or
+            run `xattr -d com.apple.quarantine "EdgeLM Hub.app"`.
+
+      # Manual runs have no tag to attach to, so keep the installers as artifacts.
+      - name: Upload artifacts (manual runs)
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: hub-${{ matrix.os }}
+          path: |
+            hub-desktop/dist/*.exe
+            hub-desktop/dist/*.dmg
+            hub-desktop/dist/*.AppImage
+          if-no-files-found: ignore

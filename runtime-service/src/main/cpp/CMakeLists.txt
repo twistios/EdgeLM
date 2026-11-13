@@ -100,13 +100,110 @@ endif()
 
 add_subdirectory(llama.cpp)
 
+# --- paged-KV continuous batching (PHASE1-KV-POOLING.md, increment 2) --------
+# OFF by default so the shipping build NEVER compiles the unproven batched engine.
+# Opt in with -DEDGELM_BATCHED=ON from the Gradle externalNativeBuild arguments to
+# build + test BatchedRuntime (session_registry.h + batched_runner.cpp) behind the
+# NativeBridge.batchedRunTest entry point.
+option(EDGELM_BATCHED "Build the continuous-batching decode engine (increment 2)" OFF)
+set(EDGELM_EXTRA_SRC "")
+if(EDGELM_BATCHED)
+    list(APPEND EDGELM_EXTRA_SRC batched_runner.cpp)
+    message(STATUS "EdgeLM: continuous-batching engine ENABLED (increment 2)")
+endif()
+
+# --- vision / multimodal (mtmd), opt-in (PHASE2-VISION.md) -------------------
+# OFF by default so the shipping build never compiles the vision stack. When ON,
+# build llama.cpp's mtmd library (vision encoder + projector + stb_image) and link
+# it. NOTE: tools/mtmd is normally built only under LLAMA_BUILD_TOOLS; we add it
+# directly. Verify on-device — it pulls in clip/stb and its own deps.
+option(EDGELM_VISION "Build the vision/multimodal (mtmd) path" OFF)
+if(EDGELM_VISION)
+    # tools/mtmd's CMakeLists uses LLAMA_INSTALL_VERSION (set only inside llama.cpp's own
+    # scope) in set_target_properties(mtmd VERSION ...). We add mtmd from OUR scope, where
+    # it's empty → "incorrect number of arguments". Define it here so the property is valid.
+    if(NOT DEFINED LLAMA_INSTALL_VERSION)
+        set(LLAMA_INSTALL_VERSION "0.0.0")
+    endif()
+    # No ffmpeg on device — disable mtmd's video path (image + audio still build).
+    set(MTMD_VIDEO OFF CACHE BOOL "" FORCE)
+    add_subdirectory(llama.cpp/tools/mtmd)
+    list(APPEND EDGELM_EXTRA_SRC vision_runner.cpp)
+    message(STATUS "EdgeLM: vision/multimodal (mtmd) ENABLED")
+endif()
+
+# --- whisper.cpp speech-to-text, opt-in (PHASE2-SPEECH.md) -------------------
+# Purpose-built ASR, because Ultravox's 1.37 GB f16 audio projector is far too heavy
+# for mid-range phones (measured >960 s for one short utterance). whisper base.en q5_1
+# is ~57 MB and does one job well.
+#
+# CRUCIAL: we compile whisper's ONE core source directly into our target rather than
+# add_subdirectory(whisper.cpp). whisper.cpp vendors its own copy of ggml, and adding
+# it as a subproject would define ggml_* twice — duplicate symbols at link time, or
+# worse, two ggml runtimes silently disagreeing about backend registration. Compiling
+# just src/whisper.cpp against llama.cpp's already-built ggml keeps exactly one.
+#
+# The source tree isn't vendored in this repo. Fetch it next to llama.cpp:
+#   cd runtime-service/src/main/cpp
+#   git clone --depth 1 https://github.com/ggml-org/whisper.cpp
+# The option auto-disables if it's missing, so the build never breaks on its absence.
+option(EDGELM_WHISPER "Build the whisper.cpp speech-to-text path" OFF)
+set(EDGELM_WHISPER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/whisper.cpp")
+if(EDGELM_WHISPER AND NOT EXISTS "${EDGELM_WHISPER_DIR}/src/whisper.cpp")
+    message(WARNING
+        "EdgeLM: -DEDGELM_WHISPER=ON but ${EDGELM_WHISPER_DIR} is missing — "
+        "speech-to-text will be DISABLED. Clone whisper.cpp into cpp/ (see comment above).")
+    set(EDGELM_WHISPER OFF)
+endif()
+if(EDGELM_WHISPER)
+    list(APPEND EDGELM_EXTRA_SRC whisper_runner.cpp "${EDGELM_WHISPER_DIR}/src/whisper.cpp")
+    # whisper_full_version() returns WHISPER_VERSION, which whisper's own CMakeLists injects
+    # from its project() version. We bypass that CMake, so we have to supply it — the same
+    # thing whisper's official Android example does. Read it out of their CMakeLists rather
+    # than hardcoding, so it stays truthful when the submodule is updated.
+    file(READ "${EDGELM_WHISPER_DIR}/CMakeLists.txt" _whisper_cmake)
+    string(REGEX MATCH "project\\(\"whisper\\.cpp\" VERSION ([0-9]+\\.[0-9]+\\.[0-9]+)\\)"
+           _unused "${_whisper_cmake}")
+    if(CMAKE_MATCH_1)
+        set(EDGELM_WHISPER_VERSION "${CMAKE_MATCH_1}")
+    else()
+        set(EDGELM_WHISPER_VERSION "unknown")
+    endif()
+    message(STATUS "EdgeLM: whisper.cpp speech-to-text ENABLED (v${EDGELM_WHISPER_VERSION})")
+endif()
+
 # --- our JNI shim ------------------------------------------------------------
 add_library(edgelm SHARED
         edgelm_jni.cpp
-        llama_runner.cpp)
+        llama_runner.cpp
+        ${EDGELM_EXTRA_SRC})
+
+if(EDGELM_BATCHED)
+    target_compile_definitions(edgelm PRIVATE EDGELM_BATCHED)
+endif()
 
 find_library(log-lib log)
 target_link_libraries(edgelm ${log-lib} llama)
+
+if(EDGELM_VISION)
+    target_compile_definitions(edgelm PRIVATE EDGELM_VISION)
+    target_include_directories(edgelm PRIVATE llama.cpp/tools/mtmd)
+    target_link_libraries(edgelm mtmd)
+endif()
+
+if(EDGELM_WHISPER)
+    target_compile_definitions(edgelm PRIVATE
+            EDGELM_WHISPER
+            WHISPER_VERSION="${EDGELM_WHISPER_VERSION}")
+    # whisper's public header, its private headers, and llama.cpp's ggml headers — the
+    # last one is what lets whisper compile against the ggml we already link.
+    target_include_directories(edgelm PRIVATE
+            "${EDGELM_WHISPER_DIR}/include"
+            "${EDGELM_WHISPER_DIR}/src"
+            "${CMAKE_CURRENT_SOURCE_DIR}/llama.cpp/ggml/include")
+    # ggml comes from llama.cpp; whisper's own copy is deliberately not built.
+    target_link_libraries(edgelm ggml)
+endif()
 
 # 16 KB page-size alignment (Android 15+/Play from Nov 1 2025).
 target_link_options(edgelm PRIVATE "-Wl,-z,max-page-size=16384")

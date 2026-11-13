@@ -16,21 +16,39 @@ val hasReleaseSigning = keystorePropsFile.exists()
 
 android {
     namespace = "ai.edgelm.runtime"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "ai.edgelm.runtime.tw"   // the SDK binds to this package
         minSdk = 26
-        targetSdk = 35                         // Play requires API 35+ (Android 15)
-        versionCode = 15                       // set to (last uploaded to Play) + 1 before shipping
-        versionName = "0.1.15"
+        // Play requires the target to stay within one year of the latest release: from
+        // 31 Aug 2026 that means API 36 (Android 16) or updates are blocked.
+        // Behaviour changes that actually affect this app at 36:
+        //   - Predictive back is ON by default; the legacy onBackPressed() override is never
+        //     called. PermissionConsentActivity was relying on it to record a denial.
+        //   - Edge-to-edge can no longer be opted out of (already using enableEdgeToEdge()).
+        //   - 16 KB page alignment is required (already linked with max-page-size=16384).
+        targetSdk = 36
+        versionCode = 17                       // set to (last uploaded to Play) + 1 before shipping
+        versionName = "0.1.17"
 
         ndk {
             // arm64-v8a is the primary target; armeabi-v7a adds legacy 32-bit reach
             // (much slower — small models only). Keep BOTH for the CPU-only release so we
             // don't drop 32-bit devices on Play. (Restrict to arm64-v8a only if you re-enable
             // the Vulkan backend, which doesn't compile for 32-bit ARM.)
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            //
+            // Override for fast iteration against a single arm64 phone:
+            //   ./gradlew :runtime-service:installDebug -Pedgelm.abi=arm64-v8a
+            // That roughly halves both the native build time and the APK's native payload —
+            // and a smaller push is less likely to die with "Sync: EOF" mid-install.
+            //
+            // It has to live HERE, in defaultConfig, not in buildTypes.debug: AGP takes the
+            // UNION of defaultConfig and build-type abiFilters, so a build-type block can add
+            // ABIs but can never remove one defaultConfig already asked for.
+            abiFilters += (project.findProperty("edgelm.abi") as String?)
+                ?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }
+                ?: listOf("arm64-v8a", "armeabi-v7a")
         }
         externalNativeBuild {
             cmake {
@@ -39,6 +57,14 @@ android {
                 // to ship (or to misalign for 16 KB devices). Switch back to
                 // c++_shared only if you add a second .so that must share the STL.
                 arguments += "-DANDROID_STL=c++_static"
+                arguments += "-DEDGELM_BATCHED=ON"
+                arguments += "-DEDGELM_VISION=ON"
+                // Purpose-built speech-to-text. Requires the whisper.cpp source tree at
+                // src/main/cpp/whisper.cpp — CMake auto-disables this (with a warning)
+                // when it's absent, so the build never breaks on a fresh clone:
+                //   cd runtime-service/src/main/cpp && git clone --depth 1 \
+                //     https://github.com/ggml-org/whisper.cpp
+                arguments += "-DEDGELM_WHISPER=ON"
                 // --- GPU (Vulkan) build — OFF for the Play release ---------------------
                 // Enabling these gives GPU offload but (a) needs the LunarG Vulkan SDK +
                 // MSVC on the build host, (b) drops armeabi-v7a (ggml Vulkan is 64-bit only),

@@ -1,0 +1,35 @@
+{
+  "name": "edgelm-hub-desktop",
+  "version": "0.1.0",
+  "description": "EdgeLM Hub — desktop console for the on-device AI runtime",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder"
+  },
+  "author": "EdgeLM",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Chandra-Mauli-Sharma/EdgeLM.git"
+  },
+  "devDependencies": {
+    "electron": "^31.0.0"
+  },
+  "build": {
+    "appId": "ai.edgelm.hub",
+    "productName": "EdgeLM Hub",
+    "files": ["main.js", "preload.js", "renderer/**", "assets/icon.png"],
+    "directories": { "buildResources": "assets" },
+    "publish": [{ "provider": "github", "owner": "Chandra-Mauli-Sharma", "repo": "EdgeLM" }],
+    "artifactName": "EdgeLM-Hub-${version}-${os}-${arch}.${ext}",
+    "win": { "target": "nsis", "icon": "assets/icon.png" },
+    "mac": { "target": "dmg", "icon": "assets/icon.png", "category": "public.app-category.developer-tools" },
+    "linux": {
+      "target": "AppImage",
+      "icon": "assets/icon.png",
+      "category": "Development",
+      "synopsis": "Desktop console for the EdgeLM on-device AI runtime"
+    }
+  }
+}
