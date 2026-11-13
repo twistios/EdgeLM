@@ -9,7 +9,7 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * Capability-based permission broker for the shared runtime (arch doc Part 7).
  *
- * The coarse gate — `ai.edgelm.permission.USE_RUNTIME`, enforced by the OS at bind
+ * The coarse gate — `ai.edgelm.tw.permission.USE_RUNTIME`, enforced by the OS at bind
  * time (see AndroidManifest) — only decides *whether an app may talk to the runtime
  * at all*. This broker adds the fine-grained layer on top: **which AI capabilities**
  * a given calling app is actually allowed to use, mapped from the kernel-verified
