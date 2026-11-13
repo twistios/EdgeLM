@@ -26,7 +26,7 @@ android {
 
 dependencies {
     api(project(":contract"))   // re-export the Binder types to consumers
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    implementation(libs.kotlinx.coroutines.android)
 }
 
 // JitPack overrides group/version from the git tag; artifactId stays the module name.

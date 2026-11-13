@@ -125,11 +125,11 @@ android {
 
 dependencies {
     implementation(project(":contract"))
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
-    implementation("org.nanohttpd:nanohttpd:2.3.1")   // OpenAI-compatible HTTP shim
-    implementation("androidx.activity:activity-ktx:1.9.0")   // landing/status screen
-    implementation("androidx.core:core-splashscreen:1.0.1")  // branded splash screen
-    implementation("androidx.work:work-runtime-ktx:2.9.1")   // resilient model downloads
+    implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.nanohttpd)   // OpenAI-compatible HTTP shim
+    implementation(libs.androidx.activity.ktx)   // landing/status screen
+    implementation(libs.androidx.core.splashscreen)  // branded splash screen
+    implementation(libs.androidx.work.runtime.ktx)   // resilient model downloads
 
     // --- LiteRT-LM (GPU) engine — shipped live in all builds. Gated at runtime by the SoC
     // allowlist + learned GPU verdict + picker filter, so it's only ever offered on devices where
@@ -138,9 +138,9 @@ dependencies {
     // Pinned to 0.16.1: 0.17.0+ bump transitive kotlin-reflect/kotlin-stdlib to 2.4.0, which the
     // project's Kotlin 2.2.x compiler cannot read (metadata 2.4.0 > max 2.3.0). latest.release
     // currently resolves to 0.19.1 (stdlib 2.4.0) and breaks the build.
-    implementation("com.google.ai.edge.litertlm:litertlm-android:0.16.1")
+    implementation(libs.litertlm.android)
 
     // Pure-JVM unit tests (engine routing / artifact selection — no device or native lib).
     // Run with: ./gradlew :runtime-service:testDebugUnitTest
-    testImplementation("junit:junit:4.13.2")
+    testImplementation(libs.junit)
 }
