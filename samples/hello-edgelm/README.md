@@ -91,8 +91,8 @@ Unlike `chat`, these are **not** merged in for you. Declare only what you use â€
 never touches images shouldn't advertise that it might:
 
 ```xml
-<uses-permission android:name="ai.edgelm.VISION" />
-<uses-permission android:name="ai.edgelm.AUDIO" />
+<uses-permission android:name="ai.edgelm.tw.VISION" />
+<uses-permission android:name="ai.edgelm.tw.AUDIO" />
 <!-- Android's own mic permission, requested at runtime as usual -->
 <uses-permission android:name="android.permission.RECORD_AUDIO" />
 ```

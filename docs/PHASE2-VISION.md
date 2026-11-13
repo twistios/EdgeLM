@@ -25,7 +25,7 @@ Vision is no longer HTTP/CLI-only — a third-party Android app reaches it throu
 one-import SDK as chat:
 
 ```kotlin
-// AndroidManifest.xml:  <uses-permission android:name="ai.edgelm.VISION" />
+// AndroidManifest.xml:  <uses-permission android:name="ai.edgelm.tw.VISION" />
 EdgeLM.caption(context, imageUri, "What is in this image?")
     .collect { chunk -> output.append(chunk) }     // streams, cancels with the scope
 ```

@@ -10,7 +10,7 @@ existing pipeline — no new native decode path.
 - **Model** — `ultravox-1b` in the catalog (`kind = "audio"`): Ultravox 0.5, a Llama-3.2-1B
   paired with an Ultravox audio encoder (mmproj). 808 MB model + 1.37 GB audio projector,
   MIT-licensed, from `ggml-org/ultravox-v0_5-llama-3_2-1b-GGUF`. Needs ~3 GB RAM.
-- **Capability** — a first-class `AUDIO` capability in the broker (`ai.edgelm.AUDIO`,
+- **Capability** — a first-class `AUDIO` capability in the broker (`ai.edgelm.tw.AUDIO`,
   grant-on-first-use like CHAT/EMBED/VISION), declared in the manifest. `/v1/edge/transcribe`
   is now gated on AUDIO (it previously borrowed VISION).
 - **Loader** — `ensureAudioModelLoaded()` loads the audio model + its mmproj into a **separate**
@@ -28,7 +28,7 @@ existing pipeline — no new native decode path.
 ## Live captions (streaming input)
 
 ```kotlin
-// RECORD_AUDIO + ai.edgelm.AUDIO
+// RECORD_AUDIO + ai.edgelm.tw.AUDIO
 lifecycleScope.launch { EdgeLM.liveTranscribe().collect { caption.append(it) } }
 ```
 
@@ -289,7 +289,7 @@ Hub, so the difference is visible rather than hidden behind a heuristic.
 ## App-facing API (Binder + SDK)
 
 ```kotlin
-// AndroidManifest.xml:  <uses-permission android:name="ai.edgelm.AUDIO" />
+// AndroidManifest.xml:  <uses-permission android:name="ai.edgelm.tw.AUDIO" />
 EdgeLM.transcribe(wavBytes).collect { chunk -> output.append(chunk) }
 ```
 
@@ -301,7 +301,7 @@ EdgeLM.transcribe(wavBytes).collect { chunk -> output.append(chunk) }
 - **Demo** — `demo-app-a` has a "Record & transcribe" button. It captures 16 kHz mono PCM via
   `AudioRecord` and writes the 44-byte RIFF header itself: mtmd decodes wav/mp3/flac by magic
   bytes, and `MediaRecorder` only produces AAC/AMR containers, so raw PCM + a hand-written
-  header beats shipping an encoder. Needs Android's own `RECORD_AUDIO` alongside `ai.edgelm.AUDIO`.
+  header beats shipping an encoder. Needs Android's own `RECORD_AUDIO` alongside `ai.edgelm.tw.AUDIO`.
 
 ## Try it
 
