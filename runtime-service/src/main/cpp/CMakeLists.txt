@@ -5,14 +5,14 @@ project("edgelm")
 #  1. The `debug` APK builds native with CMAKE_BUILD_TYPE=Debug (=> -O0, ~100x slow).
 #  2. GGML_NATIVE=OFF (needed for cross-compile) drops ARM dotprod/fp16, so Q4
 #     matmul runs without the sdot/udot instructions (another ~5-10x slow).
-# Force -O3 AND the best per-ABI SIMD target. Flags are ABI-specific: armv8.2
+# Force -O3 AND the safe per-ABI SIMD baseline. Flags are ABI-specific: armv8.2
 # dotprod+fp16 for arm64, NEON+VFPv4 for legacy 32-bit armeabi-v7a.
 if(ANDROID_ABI STREQUAL "arm64-v8a")
-    # armv8.2+ CPU (all modern Dimensity/Snapdragon 8xx). +i8mm enables ggml's int8
-    # matrix-multiply GEMM (used by Q4_0 aarch64 repacking + Q8_0); ggml dispatches it
-    # at runtime via HWCAP, so CPUs without i8mm safely fall back to dotprod/NEON.
-    # Drop the -march part if you must support older armv8.0 devices.
-    set(EDGELM_ARCH_FLAGS "-march=armv8.2-a+dotprod+i8mm+fp16")
+    # Keep optional i8mm out of the global baseline: this APK links one CPU
+    # implementation, and ggml's repack feature check is compile-time here. Forcing
+    # +i8mm makes Q4_0 select smmla even on devices whose CPUs lack that instruction.
+    # DotProd/FP16 remain enabled; Q4_0 uses the safe dotprod fallback.
+    set(EDGELM_ARCH_FLAGS "-march=armv8.2-a+dotprod+fp16")
 elseif(ANDROID_ABI STREQUAL "armeabi-v7a")
     # 32-bit ARM: enable NEON + VFPv4 (FMA). Far slower than arm64 and only for
     # legacy devices — the small models are the practical ceiling here — but it
@@ -25,6 +25,9 @@ separate_arguments(EDGELM_ARCH_LIST UNIX_COMMAND "${EDGELM_ARCH_FLAGS}")
 
 set(CMAKE_C_FLAGS_DEBUG   "-O3 -DNDEBUG ${EDGELM_ARCH_FLAGS}" CACHE STRING "" FORCE)
 set(CMAKE_CXX_FLAGS_DEBUG "-O3 -DNDEBUG ${EDGELM_ARCH_FLAGS}" CACHE STRING "" FORCE)
+# The toolchain may have already defined normal variables that shadow cache updates.
+set(CMAKE_C_FLAGS_DEBUG   "-O3 -DNDEBUG ${EDGELM_ARCH_FLAGS}")
+set(CMAKE_CXX_FLAGS_DEBUG "-O3 -DNDEBUG ${EDGELM_ARCH_FLAGS}")
 # Belt-and-suspenders: append the flags to EVERY compile command (placed after
 # AGP's -O0, so -O3 wins) — this reliably reaches ggml even if the *_FLAGS_DEBUG
 # cache override above is ignored by the sub-build. Must precede add_subdirectory.
@@ -54,7 +57,7 @@ set(GGML_NATIVE          OFF CACHE BOOL "" FORCE)  # cross-compiling: no -march=
 
 # ARM KleidiAI microkernels: TRIED and MEASURED on-device — no benefit here, so left OFF.
 #
-# On Q4_0 + our -march=+i8mm build, ggml already repacks Q4_0 into the i8mm layout at load and
+# On Q4_0 builds that explicitly enable +i8mm, ggml repacks Q4_0 into the i8mm layout at load and
 # dispatches its tuned GEMM at runtime, so KleidiAI is largely redundant. And decode is
 # memory-bandwidth-bound, so a faster matmul kernel can't move it: measured 3B decode was
 # 8.0 tok/s WITH KleidiAI vs ~7.5-8.5 without (~0% change; prefill within noise). Not worth
