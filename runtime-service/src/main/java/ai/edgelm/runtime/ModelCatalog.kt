@@ -2,6 +2,7 @@ package ai.edgelm.runtime
 
 import android.content.Context
 import java.io.File
+import kotlin.math.ceil
 
 /**
  * A single downloadable model in the EdgeLM catalog.
@@ -52,6 +53,7 @@ data class ModelSpec(
     // image features into the LLM's token space (llama.cpp mtmd). See docs/PHASE2-VISION.md. ---
     val mmprojUrl: String? = null,
     val mmprojSizeMb: Int? = null,
+    val imported: Boolean = false,
 )
 
 /**
@@ -373,6 +375,16 @@ object ModelCatalog {
 
     fun byId(id: String?): ModelSpec? = models.firstOrNull { it.id == id }
 
+    /** Built-in catalog plus GGUF files imported by this user on this device. */
+    fun allModels(ctx: Context): List<ModelSpec> =
+        models + ImportedModelStore.models(
+            File(ctx.filesDir, "models"),
+            File(ctx.filesDir, "imported_models"),
+        )
+
+    fun byId(ctx: Context, id: String?): ModelSpec? =
+        byId(id) ?: allModels(ctx).firstOrNull { it.id == id }
+
     /**
      * The model to suggest by default. We recommend the **1B** — the best balance of
      * speed (snappy on-device tok/s) and quality for most phones — rather than the
@@ -490,7 +502,7 @@ object ModelCatalog {
             false -> false
             null  -> device.has64BitAbi && device.likelyLiteRtGpuCapable
         }
-        return models.filter { spec ->
+        return allModels(ctx).filter { spec ->
             if (kind != null && spec.kind != kind) return@filter false
             val litertOnly = spec.format == "litertlm" && spec.url.isEmpty()
             !litertOnly || litertRunnable
@@ -601,6 +613,7 @@ object ModelStore {
     /** Remove an installed model (any format variant); if it was active, clear the pointer. */
     fun remove(ctx: Context, id: String) {
         FORMAT_EXTS.forEach { File(modelsDir(ctx), "$id.$it").delete() }
+        ImportedModelStore.remove(modelsDir(ctx), File(ctx.filesDir, "imported_models"), id)
         // The projector is a separate file and was previously left behind — over a gigabyte
         // of orphaned data per removed vision/audio model, invisible to the user. Take the
         // quantized variants too, or a side-loaded one survives "Remove" and silently

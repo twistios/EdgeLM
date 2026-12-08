@@ -33,6 +33,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
+internal fun chatModelUnavailableMessage(hasInstalledChatModel: Boolean): String =
+    if (hasInstalledChatModel)
+        "no model selected — open the EdgeLM Runtime app and select an installed model"
+    else
+        "no model installed — open the EdgeLM Runtime app to download one"
+
 /**
  * The shared EdgeLM runtime.
  *
@@ -84,13 +90,13 @@ class EdgeLMService : Service() {
     @Volatile private var lastTps: Double = 0.0      // last decode speed (tok/s)
 
     // The active model is chosen in the picker UI; the engine loads whatever the
-    // ModelStore pointer resolves to (or "" when nothing is installed yet).
+    // ModelStore pointer resolves to (or "" when no model is selected).
     private fun currentModelPath(): String = ModelStore.activePath(this)
 
     /** Friendly name of the loaded model for the notification (falls back to id). */
     private fun activeModelName(): String {
         val id = ModelStore.activeId(this) ?: return "model"
-        return ModelCatalog.byId(id)?.name ?: id
+        return ModelCatalog.byId(this, id)?.name ?: id
     }
 
     // The pluggable inference backend (docs/ENGINE-ABSTRACTION.md), re-resolved per load via
@@ -171,7 +177,7 @@ class EdgeLMService : Service() {
     /** Choose the inference engine for the active model + this device (Phase C routing).
      *  Resolves to llama.cpp until the LiteRT-LM backend is enabled (see EngineRegistry). */
     private fun resolveEngine(): InferenceEngine {
-        val spec = ModelStore.activeId(this)?.let { ModelCatalog.byId(it) }
+        val spec = ModelStore.activeId(this)?.let { ModelCatalog.byId(this, it) }
         return EngineRegistry.select(spec, DeviceProfile.current())
     }
 
@@ -592,7 +598,7 @@ class EdgeLMService : Service() {
         val active = ModelStore.activeId(this)
         val ram = deviceRamMb()
         val arr = org.json.JSONArray()
-        ModelCatalog.models.forEach { spec ->
+        ModelCatalog.allModels(this).forEach { spec ->
             val installed = ModelStore.isInstalled(this, spec.id)
             // A multimodal model is TWO artifacts (LLM + mmproj projector). "installed" only
             // tracks the LLM, so a half-downloaded vision/audio model looks ready but can't
@@ -607,6 +613,7 @@ class EdgeLMService : Service() {
                 .put("size_mb", spec.sizeMb)
                 .put("version", spec.version)
                 .put("kind", spec.kind)
+                .put("imported", spec.imported)
                 .put("family", ai.edgelm.runtime.Hub.familyOf(spec))
                 .put("installed", installed)
                 .put("mmproj_installed", mmprojInstalled)
@@ -626,6 +633,9 @@ class EdgeLMService : Service() {
         val spec = ai.edgelm.runtime.Hub.resolve(this, model)
             ?: return org.json.JSONObject()
                 .put("error", "could not resolve '$model' to a device-fit model").toString()
+        if (spec.imported) {
+            return org.json.JSONObject().put("id", spec.id).put("status", "already_imported").toString()
+        }
         // Same RAM gate the picker enforces. The CLI and the desktop Hub both reach this
         // endpoint directly, so a check that lived only in the Android UI would be trivially
         // bypassed — and the failure it prevents (a model that loads but is unusably slow)
@@ -650,8 +660,11 @@ class EdgeLMService : Service() {
 
     /** Pin/unpin [model] to its installed version (Hub rollback support). */
     private fun edgePin(model: String, pinned: Boolean): String {
-        if (ModelCatalog.byId(model) == null)
-            return org.json.JSONObject().put("error", "unknown model '$model'").toString()
+        val spec = ModelCatalog.byId(this, model)
+            ?: return org.json.JSONObject().put("error", "unknown model '$model'").toString()
+        if (spec.imported)
+            return org.json.JSONObject().put("error",
+                "'$model' was imported locally and cannot be pinned or rolled back").toString()
         if (pinned) ai.edgelm.runtime.Hub.pin(this, model) else ai.edgelm.runtime.Hub.unpin(this, model)
         return org.json.JSONObject()
             .put("id", model).put("pinned", pinned)
@@ -660,7 +673,7 @@ class EdgeLMService : Service() {
 
     /** Make [model] the active one for subsequent inference (must be installed). */
     private fun edgeActivate(model: String): String {
-        val spec = ModelCatalog.byId(model)
+        val spec = ModelCatalog.byId(this, model)
             ?: return org.json.JSONObject().put("error", "unknown model '$model'").toString()
         if (!ModelStore.isInstalled(this, spec.id))
             return org.json.JSONObject().put("error", "model '$model' is not installed").toString()
@@ -1455,7 +1468,10 @@ class EdgeLMService : Service() {
 
             worker.execute {
                 if (session == null && currentModelPath().isEmpty()) {
-                    callback.onError("no model installed — open the EdgeLM Runtime app to download one")
+                    val hasInstalledChatModel = ModelCatalog.allModels(this@EdgeLMService).any { spec ->
+                        spec.kind == "chat" && ModelStore.isReady(this@EdgeLMService, spec)
+                    }
+                    callback.onError(chatModelUnavailableMessage(hasInstalledChatModel))
                     cancelled.remove(id); return@execute
                 }
                 try {

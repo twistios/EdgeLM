@@ -11,9 +11,11 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.provider.OpenableColumns
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -34,6 +36,7 @@ import android.view.animation.AccelerateInterpolator
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -43,6 +46,8 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import ai.edgelm.contract.IEdgeLMService
+import java.io.File
+import java.io.IOException
 
 /**
  * Landing screen + model picker for the EdgeLM Runtime app.
@@ -100,6 +105,10 @@ class RuntimeActivity : ComponentActivity() {
         val progressText: TextView,
     )
     private val rows = LinkedHashMap<String, Row>()
+
+    private val pickModel = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) importGguf(uri)
+    }
 
     private val conn = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
@@ -211,6 +220,14 @@ class RuntimeActivity : ComponentActivity() {
             layoutParams = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
         }
         headingRow.addView(modelsHeading)
+        headingRow.addView(label("＋ Import", 12.5f, green, true).apply {
+            contentDescription = "Import a GGUF model"
+            isFocusable = true
+            setPadding(dp(9), dp(8), dp(9), dp(8))
+            background = ghostGreenBg()
+            layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(4) }
+            setOnClickListener { pickModel.launch(arrayOf("*/*")) }
+        })
         modeToggle = label("", 13f, green, false).apply {
             setPadding(dp(10), dp(6), dp(6), dp(6))
             setOnClickListener {
@@ -397,10 +414,15 @@ class RuntimeActivity : ComponentActivity() {
         if (simple) {
             // Plain language only: friendly speed word + download size, then a
             // jargon-free one-liner. No model names, params, context, or RAM figures.
-            card.addView(label("${ModelCatalog.hintFor(spec)}  ·  ${fmtMb(ModelCatalog.totalSizeMb(spec))} to download",
+            val sizeSummary = if (spec.imported) "Imported · ${fmtMb(spec.sizeMb)} stored locally"
+                else "${ModelCatalog.hintFor(spec)}  ·  ${fmtMb(ModelCatalog.totalSizeMb(spec))} to download"
+            card.addView(label(sizeSummary,
                 12.5f, steel, false).apply { setPadding(0, dp(7), 0, 0) })
             if (!ModelCatalog.fitsDevice(spec, deviceRamMb)) {
-                card.addView(label("Not available on this phone — ${ModelCatalog.ramRequirement(spec)}.",
+                val memoryWarning = if (spec.imported)
+                    "This model may exceed this phone's memory — ${ModelCatalog.ramRequirement(spec)} (estimate)."
+                else "Not available on this phone — ${ModelCatalog.ramRequirement(spec)}."
+                card.addView(label(memoryWarning,
                     12f, amber, false).apply { setPadding(0, dp(5), 0, 0) })
             }
             card.addView(label(spec.simpleTagline, 13f, fog, false).apply { setPadding(0, dp(8), 0, dp(2)) })
@@ -408,8 +430,10 @@ class RuntimeActivity : ComponentActivity() {
             val sizeText = if (ModelCatalog.needsProjector(spec))
                 "${fmtMb(ModelCatalog.totalSizeMb(spec))} (model + projector)"
             else fmtMb(spec.sizeMb)
+            val ramText = if (spec.imported) "~${gbFromMb(spec.minRamMb)} GB RAM estimated"
+                else "needs ~${gbFromMb(spec.minRamMb)} GB RAM"
             card.addView(label(
-                "$sizeText  ·  ${spec.ctx} context  ·  ${spec.license}  ·  needs ~${gbFromMb(spec.minRamMb)} GB RAM",
+                "$sizeText  ·  ${spec.ctx} context  ·  ${spec.license}  ·  $ramText",
                 12f, steel, false).apply { setPadding(0, dp(7), 0, 0) })
             if (!ModelCatalog.fitsDevice(spec, deviceRamMb)) {
                 card.addView(label(
@@ -526,7 +550,7 @@ class RuntimeActivity : ComponentActivity() {
         maybeCalibrate()
 
         val downloadingId = activeDownloadId
-        for (spec in ModelCatalog.models) {
+        for (spec in ModelCatalog.allModels(this)) {
             val row = rows[spec.id] ?: continue
             val installed = ModelStore.isInstalled(this, spec.id)
             val isActive = spec.id == activeId
@@ -644,6 +668,56 @@ class RuntimeActivity : ComponentActivity() {
 
     // ---- Actions --------------------------------------------------------------
 
+    private fun importGguf(uri: Uri) {
+        statusView.text = "Importing GGUF…"
+        statusView.setTextColor(steel)
+        Thread {
+            val result = try {
+                val name = documentName(uri)
+                val input = contentResolver.openInputStream(uri)
+                    ?: throw IOException("The selected file could not be opened.")
+                Result.success(
+                    ImportedModelStore.importModel(
+                        displayName = name,
+                        input = input,
+                        modelsDirectory = File(filesDir, "models"),
+                        metadataDirectory = File(filesDir, "imported_models"),
+                    )
+                )
+            } catch (exception: Exception) {
+                Result.failure(exception)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val imported = result.getOrNull()
+                if (imported != null) {
+                    kindFilter = "chat"
+                    lastFinishedId = imported.id
+                    finishedMsg = "Imported from this device"
+                    renderModels()
+                    refresh()
+                } else {
+                    refresh()
+                    android.app.AlertDialog.Builder(this)
+                        .setTitle("Couldn't import GGUF")
+                        .setMessage(result.exceptionOrNull()?.message ?: "Choose a valid GGUF file and try again.")
+                        .setPositiveButton("OK", null)
+                        .show()
+                }
+            }
+        }.start()
+    }
+
+    private fun documentName(uri: Uri): String {
+        val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (!cursor.moveToFirst()) null else {
+                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (index >= 0) cursor.getString(index) else null
+            }
+        }
+        return name ?: uri.lastPathSegment?.substringAfterLast('/') ?: "imported.gguf"
+    }
+
     /** Run a blocking Binder call off the UI thread, then refresh. reloadModel/
      *  unloadModel do heavy native work; calling them on the main thread ANRs. */
     private fun runtimeCall(work: (IEdgeLMService) -> Unit) {
@@ -685,6 +759,7 @@ class RuntimeActivity : ComponentActivity() {
         ModelStore.remove(this, spec.id)
         if (wasActive) runtimeCall { it.unloadModel() }  // nothing active now
         if (lastFinishedId == spec.id) { lastFinishedId = null; finishedMsg = null }
+        renderModels()
         refresh()
     }
 

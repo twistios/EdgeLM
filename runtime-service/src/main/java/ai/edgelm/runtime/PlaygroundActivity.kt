@@ -361,14 +361,22 @@ class PlaygroundActivity : ComponentActivity() {
     private fun updateStatus() {
         val svc = service
         val warm = runCatching { svc?.warmModels()?.firstOrNull() }.getOrNull()
-        val active = ModelStore.activeId(this)?.let { ModelCatalog.byId(it)?.name ?: it }
-        statusLine.text = when {
-            svc == null -> "○ Connecting to runtime…"
-            active == null -> "● Connected · no model installed — download one first"
-            warm != null -> "● Connected · $warm (warm)"
-            else -> "● Connected · $active (loads on first message)"
+        val active = ModelStore.activeId(this)?.let { ModelCatalog.byId(this, it)?.name ?: it }
+        val hasInstalledChatModel = ModelCatalog.allModels(this).any { spec ->
+            spec.kind == "chat" && ModelStore.isReady(this, spec)
         }
-        statusLine.setTextColor(if (svc != null && active != null) green else if (svc == null) steel else red)
+        statusLine.text = playgroundStatusText(
+            connected = svc != null,
+            hasInstalledChatModel = hasInstalledChatModel,
+            activeModel = active,
+            warmModel = warm,
+        )
+        statusLine.setTextColor(when {
+            svc == null -> steel
+            active != null -> green
+            hasInstalledChatModel -> steel
+            else -> red
+        })
     }
 
     // ---- Modality switching ---------------------------------------------------
@@ -1110,4 +1118,18 @@ class PlaygroundActivity : ComponentActivity() {
         }
     }
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+}
+
+internal fun playgroundStatusText(
+    connected: Boolean,
+    hasInstalledChatModel: Boolean,
+    activeModel: String?,
+    warmModel: String?,
+): String = when {
+    !connected -> "○ Connecting to runtime…"
+    activeModel == null && !hasInstalledChatModel ->
+        "● Connected · no model installed — download one first"
+    activeModel == null -> "● Connected · no model selected — choose one in Runtime"
+    warmModel != null -> "● Connected · $warmModel (warm)"
+    else -> "● Connected · $activeModel (loads on first message)"
 }
