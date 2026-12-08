@@ -1,4 +1,5 @@
 #include "llama_runner.h"
+#include "turn_cache.h"
 #include "llama.h"
 #include "ggml-backend.h"   // device enumeration (diagnostic: is a Vulkan GPU present?)
 #include "ggml-cpu.h"       // ggml_threadpool_new/_free — pinned big-core decode threadpool
@@ -776,13 +777,17 @@ int generate(Model* m, const std::string& sessionId, const std::string& prompt, 
     };
 
     bool hit_stop = false;
+    llama_token turn_end_token = -1;
     for (int generated = 0; generated < max_tokens; ++generated) {
         if (m->cancel || (sink.is_cancelled && sink.is_cancelled())) { LOGI("cancelled @ %d", generated); break; }
         if (n_pos + batch.n_tokens > n_ctx) { LOGI("context full"); break; }
         if (llama_decode(ctx, batch)) { LOGE("llama_decode failed"); break; }
         n_pos += batch.n_tokens;
         llama_token tok = llama_sampler_sample(smpl, ctx, -1);
-        if (llama_vocab_is_eog(vocab, tok) || tok == im_end) break;   // clean stop token
+        if (llama_vocab_is_eog(vocab, tok) || tok == im_end) {
+            turn_end_token = tok;
+            break;   // clean stop token
+        }
         // special=false: never render a control token (e.g. a stray <|im_start|>) as text.
         int n = llama_token_to_piece(vocab, tok, piece, sizeof(piece), 0, false);
         if (n > 0) decoded.append(piece, n);
@@ -795,7 +800,12 @@ int generate(Model* m, const std::string& sessionId, const std::string& prompt, 
             size_t p = decoded.find(s, emitted);
             if (p != std::string::npos && (cut == std::string::npos || p < cut)) cut = p;
         }
-        if (cut != std::string::npos) { flush_upto(cut); hit_stop = true; break; }
+        if (cut != std::string::npos) {
+            flush_upto(cut);
+            hit_stop = true;
+            turn_end_token = tok;
+            break;
+        }
 
         // Otherwise flush all but a short tail that could be the start of a marker.
         size_t avail = decoded.size() - emitted;
@@ -809,6 +819,23 @@ int generate(Model* m, const std::string& sessionId, const std::string& prompt, 
     // Clean stop (EOG / im_end / context / cancel): no marker present, flush the rest.
     if (!hit_stop && emitted < decoded.size() && sink.emit_chunk)
         sink.emit_chunk(decoded.substr(emitted));
+
+    if (turn_end_token >= 0) {
+        const bool committed = n_pos < n_ctx && detail::commit_cache_token(
+            turn_end_token, n_pos, [&](int token, int position) {
+                llama_token end_token = static_cast<llama_token>(token);
+                llama_pos end_position = static_cast<llama_pos>(position);
+                llama_batch end_batch = llama_batch_get_one(&end_token, 1);
+                end_batch.pos = &end_position;
+                return llama_decode(ctx, end_batch);
+            });
+        if (!committed) {
+            LOGE("turn-end token could not be cached; resetting the conversation context");
+            llama_memory_seq_rm(llama_get_memory(ctx), 0, m->system_len, -1);
+            m->active_session.clear();
+            n_pos = m->system_len;
+        }
+    }
 
     const auto t_end = clk::now();
     const double prefill_s = std::chrono::duration<double>(t_first - t_start).count();
