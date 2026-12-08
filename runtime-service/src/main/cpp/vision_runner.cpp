@@ -61,7 +61,7 @@ struct VisionModel {
 
 VisionModel* load_vision_model(const char* model_path, const char* mmproj_path) {
     llama_model_params mp = llama_model_default_params();
-    mp.n_gpu_layers = 0; mp.use_mmap = true;   // small VLMs on CPU
+    mp.n_gpu_layers = 0; mp.load_mode = LLAMA_LOAD_MODE_MMAP;   // small VLMs on CPU
     llama_model* lm = llama_model_load_from_file(model_path, mp);
     if (!lm) { LOGE("vision: LLM load failed: %s", model_path); return nullptr; }
 
@@ -92,7 +92,7 @@ VisionModel* load_vision_model(const char* model_path, const char* mmproj_path) 
         mtmd_context_params probe = mtmd_context_params_default();
         probe.use_gpu = false; probe.n_threads = nt_enc;
         size_t total = 0;
-        for (const auto& kv : mtmd_get_memory_usage(mmproj_path, probe)) total += kv.second;
+        for (const auto& kv : mtmd_get_memory_usage(mmproj_path, probe).backend_mem_usage) total += kv.second;
         if (total > 0) LOGI("vision: projector needs %.0f MB resident (not mmap'd)", total / 1048576.0);
     }
 
@@ -132,7 +132,10 @@ int vision_generate(VisionModel* m, const std::string& prompt,
     llama_memory_clear(llama_get_memory(m->ctx), true);
 
     // Decode the image FILE bytes (jpg/png/...) into an mtmd bitmap (stb_image under the hood).
-    auto wrap = mtmd_helper_bitmap_init_from_buf(m->mctx, image, (size_t)image_len, /*placeholder=*/false);
+    auto wrap = mtmd_helper_bitmap_init_from_buf(
+            m->mctx, image, (size_t)image_len,/*placeholder=*/false,
+            mtmd_helper_init_opt_default()
+            );
     if (!wrap.bitmap) { LOGE("vision: image decode failed"); return 0; }
 
     // Build the prompt with the MODEL'S OWN chat template, so each model gets the right wrapper:

@@ -165,7 +165,7 @@ static double bench_model_secs(llama_model* model, int n_threads) {
 // Load the model with the given offload setting, time a request, then free it.
 static double bench_backend(const char* path, int n_gpu_layers, int n_threads) {
     llama_model_params mp = llama_model_default_params();
-    mp.n_gpu_layers = n_gpu_layers; mp.use_mmap = true;
+    mp.n_gpu_layers = n_gpu_layers; mp.load_mode = LLAMA_LOAD_MODE_MMAP;
     llama_model* m = llama_model_load_from_file(path, mp);
     if (!m) return 1e9;
     const double secs = bench_model_secs(m, n_threads);
@@ -250,12 +250,15 @@ Model* load_model(const char* path) {
     auto try_load = [&](int gl) -> llama_model* {
         llama_model_params mp = llama_model_default_params();
         mp.n_gpu_layers = gl;
-        mp.use_mmap     = true;
         // Lock the weights resident: decode sweeps all ~0.9 GB every token, so a page evicted under
         // memory pressure costs a major fault mid-reply. mlock keeps them in RAM (llama.cpp degrades
         // gracefully + warns if RLIMIT_MEMLOCK won't allow it — no hard failure). CPU path only:
         // when offloading to GPU the weights live in VRAM, so locking host pages is pointless.
-        mp.use_mlock    = (gl == 0);
+        if (gl == 0) {
+            mp.load_mode = LLAMA_LOAD_MODE_MLOCK;
+        } else {
+            mp.load_mode = LLAMA_LOAD_MODE_MMAP;
+        }
         return llama_model_load_from_file(path, mp);
     };
 
@@ -381,7 +384,7 @@ bool attach_draft(Model* m, const char* draftPath) {
     if (!m) return false;
     if (m->draft_ctx) return true;                       // already attached
     llama_model_params mp = llama_model_default_params();
-    mp.n_gpu_layers = 0; mp.use_mmap = true; mp.use_mlock = true;   // draft is small → CPU, keep resident
+    mp.n_gpu_layers = 0; mp.load_mode = LLAMA_LOAD_MODE_MLOCK;   // draft is small → CPU, keep resident
     llama_model* dm = llama_model_load_from_file(draftPath, mp);
     if (!dm) { LOGE("draft load failed: %s", draftPath); return false; }
     llama_context_params cp = llama_context_default_params();
@@ -854,7 +857,7 @@ int run_batched_test(Model* m, const std::vector<std::string>& prompts,
 Model* load_embedding_model(const char* path) {
     ensure_backend();
     llama_model_params mp = llama_model_default_params();
-    mp.n_gpu_layers = 0; mp.use_mmap = true;   // embedding encoders are small → CPU is fine
+    mp.n_gpu_layers = 0; mp.load_mode = LLAMA_LOAD_MODE_MMAP;   // embedding encoders are small → CPU is fine
     llama_model* lm = llama_model_load_from_file(path, mp);
     if (!lm) { LOGE("embed model load failed: %s", path); return nullptr; }
 
