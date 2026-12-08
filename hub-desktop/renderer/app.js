@@ -1071,13 +1071,28 @@ async function loadCollections() {
   el.innerHTML = cols.map((c) =>
     `<div class="row" style="margin-bottom:8px;justify-content:space-between">
       <span><span class="badge blue">${esc(c.name)}</span> <span class="muted">${c.count} doc${c.count === 1 ? "" : "s"}</span></span>
-      <button class="btn sm ghost" data-usecol="${esc(c.name)}">Use</button>
+      <span><button class="btn sm ghost" data-usecol="${esc(c.name)}">Use</button>
+      <button class="btn sm ghost danger" data-deletecol="${esc(c.name)}">Delete</button></span>
     </div>`).join("");
 }
-$("#colsList").addEventListener("click", (e) => {
-  const b = e.target.closest("button[data-usecol]"); if (!b) return;
-  $("#kCol").value = b.dataset.usecol; $("#kQueryCol").value = b.dataset.usecol;
-  toast(`Using '${b.dataset.usecol}'`);
+$("#colsList").addEventListener("click", async (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.usecol) {
+    $("#kCol").value = b.dataset.usecol; $("#kQueryCol").value = b.dataset.usecol;
+    toast(`Using '${b.dataset.usecol}'`);
+  } else if (b.dataset.deletecol) {
+    const collection = b.dataset.deletecol;
+    if (!window.confirm(`Delete collection '${collection}' and all its documents?`)) return;
+    b.disabled = true;
+    const r = await window.hub.request("POST", "/v1/edge/vectors/delete-collection", { collection });
+    if (r.json?.deleted === true) {
+      toast(`Deleted collection '${collection}'`);
+      loadCollections();
+    } else {
+      b.disabled = false;
+      toast(r.json?.error || r.error || "collection delete failed", true);
+    }
+  }
 });
 $("#btnAddDocs").addEventListener("click", async () => {
   const collection = $("#kCol").value.trim() || "default";

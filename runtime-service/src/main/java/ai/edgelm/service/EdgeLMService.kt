@@ -1400,6 +1400,13 @@ class EdgeLMService : Service() {
                     vectorStore.delete(ns, col, ids)
                     JSONObject().put("collection", col).put("deleted", ids.size).toString()
                 }
+                "delete-collection" -> {
+                    val o = JSONObject(body)
+                    val col = o.optString("collection")
+                    if (col.isBlank()) return errJson("missing 'collection'")
+                    val deleted = vectorStore.deleteCollection(ns, col)
+                    JSONObject().put("collection", col).put("deleted", deleted).toString()
+                }
                 "collections" -> {
                     val arr = JSONArray()
                     vectorStore.collections(ns).forEach {

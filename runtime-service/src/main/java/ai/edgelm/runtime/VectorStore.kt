@@ -90,6 +90,16 @@ class VectorStore(private val baseDir: File) {
         if (list.removeAll { it.id in ids }) persist(ns, col, list)
     }
 
+    /** Delete a collection and its persisted index for a namespace. */
+    @Synchronized
+    fun deleteCollection(ns: String, col: String): Boolean {
+        val collectionFile = file(ns, col)
+        if (!collectionFile.exists()) return cache.remove(key(ns, col)) != null
+        if (!collectionFile.delete()) return false
+        cache.remove(key(ns, col))
+        return true
+    }
+
     /** (collection name, document count) for a namespace. */
     fun collections(ns: String): List<Pair<String, Int>> {
         val dir = File(baseDir, safe(ns))

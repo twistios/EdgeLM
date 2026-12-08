@@ -39,7 +39,7 @@ class EdgeLMHttpServer(
     private val edgeBatchedMode: (on: Boolean) -> String = { "{\"error\":\"batched mode unavailable\"}" },
     // OpenAI /v1/embeddings: takes the input strings, returns the full response JSON.
     private val embeddings: (inputs: List<String>) -> String = { "{\"error\":\"embeddings unavailable\"}" },
-    // On-device vector index: op = upsert|query|delete|collections, raw request body.
+    // On-device vector index: op = upsert|query|delete|delete-collection|collections, raw request body.
     private val vectors: (op: String, body: String) -> String = { _, _ -> "{\"error\":\"vectors unavailable\"}" },
     // Agent loop: raw body {prompt, allow_side_effects} -> {answer, steps}.
     private val agent: (body: String) -> String = { "{\"error\":\"agent unavailable\"}" },
