@@ -29,7 +29,7 @@ import kotlin.coroutines.resume
 internal class RuntimeConnection(private val context: Context) {
 
     companion object {
-        const val RUNTIME_PACKAGE = "ai.edgelm.runtime"
+        const val RUNTIME_PACKAGE = "ai.edgelm.runtime.tw"
         private const val RUNTIME_CLASS = "ai.edgelm.service.EdgeLMService"
         private const val BIND_TIMEOUT_MS = 8_000L   // model loads in onCreate (~2s); allow slack
     }
