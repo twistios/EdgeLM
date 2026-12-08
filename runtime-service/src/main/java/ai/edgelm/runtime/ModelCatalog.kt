@@ -63,6 +63,20 @@ data class ModelSpec(
 object ModelCatalog {
     val models: List<ModelSpec> = listOf(
         ModelSpec(
+            id = "smollm2-135m-instruct",
+            name = "SmolLM2 135M Instruct",
+            params = "135M", quant = "Q4_K_M", sizeMb = 101, ctx = "8.2K",
+            minRamMb = ceil(101 * 1.5).toLong().coerceIn(512, Int.MAX_VALUE.toLong()).toInt(), license = "Apache-2.0",
+            blurb = "The (actually) lightest, fastest model in the catalog — clears 30+ tok/s on most " +
+                    "phones. Great for instant replies, autocomplete and simple tasks; not " +
+                    "meant for deep reasoning or long-form writing.",
+            useCase = "Ultra-low-latency autocomplete, quick replies, and simple text tasks on any device.",
+            simpleName = "Basic Instant Assistant",
+            simpleTagline = "The (actually) fastest option — instant replies for short, simple questions.",
+            url = "https://huggingface.co/unsloth/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q4_K_M.gguf?download=true",
+            sha256 = "ed5fa30c487b282ec156c29062f1222e5c20875a944ac98289dbd242e947f747"
+        ),
+        ModelSpec(
             id = "smollm2-360m-instruct",
             name = "SmolLM2 360M Instruct",
             params = "360M", quant = "Q4_0", sizeMb = 219, ctx = "8K",
