@@ -999,6 +999,7 @@ class PlaygroundActivity : ComponentActivity() {
             this.text = text; textSize = 15f; setTextColor(color)
             setPadding(dp(14), dp(11), dp(14), dp(11))
             background = bubbleBg(assistant)
+            setTextIsSelectable(true)
         }
         val lp = LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
             topMargin = dp(8)
