@@ -7,7 +7,24 @@
     <string name="perm_audio_desc">Allows the app to transcribe and understand speech with on-device AI through EdgeLM. Audio stays on this device.</string>
     <string name="perm_background_desc">Allows the app to run on-device AI while it is not in the foreground. This can use battery and compute in the background; EdgeLM asks for explicit consent before allowing it.</string>
 
+    <string name="generation_limit_title">Generation limit</string>
+    <string name="generation_limit_explanation">This is the app-wide maximum for generated answers. Session or turn limits and the available model context can make an answer shorter.</string>
+    <string name="generation_limit_input_description">Maximum generated tokens per answer</string>
+    <string name="generation_limit_hint">512</string>
+    <string name="generation_limit_unit">tokens</string>
+    <string name="generation_limit_save">Save</string>
+    <string name="generation_limit_connecting">Waiting for runtime connection…</string>
+    <string name="generation_limit_loading">Loading saved limit…</string>
+    <string name="generation_limit_loaded">Current app limit: %1$d tokens.</string>
+    <string name="generation_limit_saved">Saved app limit: %1$d tokens.</string>
+    <string name="generation_limit_unsaved">Valid value — save to apply it.</string>
+    <string name="generation_limit_invalid">Enter a positive whole number of tokens.</string>
+    <string name="generation_limit_service_unavailable">Runtime service is unavailable. Reopen the app or try again.</string>
+    <string name="generation_limit_load_failed">Could not read the saved generation limit.</string>
+    <string name="generation_limit_save_failed">Could not save the generation limit.</string>
+
     <color name="obsidian">#0B0E10</color>
     <color name="signal">#9BFF3C</color>
     <color name="volt">#2DE3FF</color>
+    <color name="generation_limit_error">#FF6B7A</color>
 </resources>
