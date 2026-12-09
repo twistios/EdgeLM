@@ -8,6 +8,7 @@
 #include "batched_runner.h"
 
 #include <android/log.h>
+#include <algorithm>
 #include <chrono>
 #include <cstring>
 
@@ -130,7 +131,9 @@ llama_sampler* BatchedRuntime::make_sampler() const {
 // --- submit -------------------------------------------------------------------
 
 bool BatchedRuntime::submit(uint32_t uid, const std::string& session_id,
-                            const std::string& prompt, const Sink& sink) {
+                            const std::string& prompt, int max_output_tokens,
+                            const Sink& sink) {
+    if (max_output_tokens <= 0) return false;
     std::lock_guard<std::mutex> lk(mu_);
     const llama_seq_id seq = registry_->acquire(uid, session_id);
     if (seq == SessionRegistry::kNone || seq >= pool_size_) { LOGE("submit: no sequence free"); return false; }
@@ -165,6 +168,10 @@ bool BatchedRuntime::submit(uint32_t uid, const std::string& session_id,
     s.sink = sink; s.smpl = make_sampler();
     s.prefill = std::move(toks);
     s.pos = start_pos;                     // KV already holds [0, start_pos) (shared system)
+    s.max_output_tokens = std::min(
+        max_output_tokens,
+        std::max(0, n_ctx_per_seq_ - s.pos - (int)s.prefill.size())
+    );
     s.needs_prefill = true; s.active = true;
     LOGI("submit: uid=%u seq=%d turn_prefill=%zu tok cow=%d (pos0=%d)", uid, seq, s.prefill.size(), (int)(cow_ && system_len_ > 0), start_pos);
     return true;
@@ -234,6 +241,7 @@ bool BatchedRuntime::consume(SeqState& s, int lidx) {
     size_t avail = s.decoded.size() - s.emitted;
     size_t hold  = (avail < max_stop - 1) ? avail : (max_stop - 1);
     flush_upto(s.decoded.size() - hold);
+    if (s.produced >= s.max_output_tokens) s.finish_after_decode = true;
     return false;
 }
 
@@ -292,7 +300,8 @@ int BatchedRuntime::step() {
 
     for (auto& [s, lidx] : participants) {
         if (lidx < 0) continue;
-        if (consume(*s, lidx)) retire(*s);
+        if (s->finish_after_decode) retire(*s);
+        else if (s->produced >= s->max_output_tokens || consume(*s, lidx)) retire(*s);
     }
 
     int n = 0; for (auto& s : slots_) if (s.active) n++;

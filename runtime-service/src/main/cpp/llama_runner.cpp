@@ -8,6 +8,7 @@
 #endif
 
 #include <android/log.h>
+#include <algorithm>
 #include <thread>
 #include <vector>
 #include <mutex>
@@ -409,7 +410,8 @@ bool attach_draft(Model* m, const char* draftPath) {
 // v1 uses greedy (argmax) target verification — deterministic, so it trades sampling variety
 // for speed, but preserves multi-turn (both KVs stay in lockstep). Requires m->draft_ctx.
 static int generate_speculative(Model* m, const std::string& sessionId,
-                                const std::string& prompt, const Sink& sink) {
+                                const std::string& prompt, int requested_max_tokens,
+                                const Sink& sink) {
     llama_context*     tctx  = m->ctx;
     llama_context*     dctx  = m->draft_ctx;
     const llama_vocab* vocab = llama_model_get_vocab(m->model);
@@ -435,6 +437,8 @@ static int generate_speculative(Model* m, const std::string& sessionId,
     if (np <= 0 || llama_tokenize(vocab, text.c_str(), (int)text.size(), ptoks.data(), np, false, true) < 0) {
         LOGE("spec: tokenize failed"); return 0;
     }
+    const int n_ctx = (int)llama_n_ctx(tctx);
+    if (n_past + np > n_ctx) { LOGI("spec: prompt exceeds context"); return 0; }
 
     const int DRAFT_N = 4;                       // candidates proposed per iteration
     const int cap = std::max(np, DRAFT_N + 1);
@@ -462,6 +466,7 @@ static int generate_speculative(Model* m, const std::string& sessionId,
     put(ptoks.data(), np, n_past, false);
     if (llama_decode(tctx, batch)) { LOGE("spec: target prefill"); llama_batch_free(batch); return 0; }
     n_past += np;
+    const int max_tokens = std::min(requested_max_tokens, std::max(0, n_ctx - n_past));
 
     // ---- emission machinery (same UTF-8 boundary + stop-marker handling as generate()) ----
     static const std::string STOPS[] = { "<|im_end|>", "<|im_start|>", "<|endoftext|>" };
@@ -490,7 +495,6 @@ static int generate_speculative(Model* m, const std::string& sessionId,
         return false;
     };
 
-    const int max_tokens = 512;
     int total_drafted = 0, total_accepted = 0;
     using clk = std::chrono::steady_clock;
     const auto t_start = clk::now();
@@ -498,11 +502,24 @@ static int generate_speculative(Model* m, const std::string& sessionId,
 
     while (produced < max_tokens && !stopped) {
         if (m->cancel || (sink.is_cancelled && sink.is_cancelled())) break;
-        if (n_past + DRAFT_N + 2 >= m->n_ctx) { LOGI("spec: context full"); break; }
+        const int remaining_output = max_tokens - produced;
+        const int context_slots = n_ctx - n_past;
+        if (context_slots <= 0) { LOGI("spec: context full"); break; }
+        if (remaining_output == 1 || context_slots == 1) {
+            const llama_token final_token = argmax(llama_get_logits_ith(tctx, -1));
+            put(&final_token, 1, n_past, false);
+            if (llama_decode(tctx, batch)) { LOGE("spec: final target decode"); break; }
+            put(&final_token, 1, n_past, false);
+            if (llama_decode(dctx, batch)) { LOGE("spec: final draft decode"); break; }
+            ++n_past;
+            stopped = emit_token(final_token);
+            break;
+        }
+        const int proposal_limit = std::min({DRAFT_N, remaining_output - 1, context_slots - 1});
 
         // 1) Draft proposes up to DRAFT_N tokens greedily (each decode gives the next).
         llama_token drafts[DRAFT_N]; int ndraft = 0;
-        for (int i = 0; i < DRAFT_N; ++i) {
+        for (int i = 0; i < proposal_limit; ++i) {
             llama_token c = argmax(llama_get_logits_ith(dctx, -1));
             drafts[i] = c;
             put(&c, 1, n_past + i, false);
@@ -563,7 +580,8 @@ static int generate_speculative(Model* m, const std::string& sessionId,
 // workload-dependent: strong on repetitive / RAG / code / prompt-echo text, ~0 on freeform prose.
 // Degrades safely to one-token-at-a-time greedy when no lookup match is found.
 static int generate_lookup(Model* m, const std::string& sessionId,
-                           const std::string& prompt, const Sink& sink) {
+                           const std::string& prompt, int requested_max_tokens,
+                           const Sink& sink) {
     llama_context*     ctx     = m->ctx;
     const llama_vocab* vocab   = llama_model_get_vocab(m->model);
     const int          n_vocab = llama_vocab_n_tokens(vocab);
@@ -585,6 +603,8 @@ static int generate_lookup(Model* m, const std::string& sessionId,
     if (np <= 0 || llama_tokenize(vocab, text.c_str(), (int)text.size(), ptoks.data(), np, false, true) < 0) {
         LOGE("lookup: tokenize failed"); return 0;
     }
+    const int n_ctx = (int)llama_n_ctx(ctx);
+    if (n_past + np > n_ctx) { LOGI("lookup: prompt exceeds context"); return 0; }
     std::vector<llama_token> hist(ptoks.begin(), ptoks.end());   // token history for n-gram lookup
 
     const int N_GRAM = 2, K = 4;                     // match last 2 tokens; propose up to 4
@@ -620,6 +640,7 @@ static int generate_lookup(Model* m, const std::string& sessionId,
     put(ptoks.data(), np, n_past, false);
     if (llama_decode(ctx, batch)) { LOGE("lookup: prefill"); llama_batch_free(batch); return 0; }
     n_past += np;
+    const int max_tokens = std::min(requested_max_tokens, std::max(0, n_ctx - n_past));
 
     // Emission machinery: identical UTF-8 boundary + stop-marker handling as generate().
     static const std::string STOPS[] = { "<|im_end|>", "<|im_start|>", "<|endoftext|>" };
@@ -648,7 +669,6 @@ static int generate_lookup(Model* m, const std::string& sessionId,
         return false;
     };
 
-    const int max_tokens = 512;
     int total_prop = 0, total_bonus = 0;
     using clk = std::chrono::steady_clock; const auto t_start = clk::now(); bool stopped = false;
 
@@ -656,13 +676,15 @@ static int generate_lookup(Model* m, const std::string& sessionId,
 
     while (produced < max_tokens && !stopped) {
         if (m->cancel || (sink.is_cancelled && sink.is_cancelled())) break;
-        if (n_past + K + 2 >= m->n_ctx) { LOGI("lookup: context full"); break; }
+        const int context_slots = n_ctx - n_past;
+        if (context_slots <= 0) { LOGI("lookup: context full"); break; }
 
         // Candidate = [t_next] + lookup continuation of what usually follows t_next.
         std::vector<llama_token> cand; cand.push_back(t_next);
         hist.push_back(t_next);                       // tentative, to look up t_next's usual suffix
         int start = -1; const int g = lookup(start);
-        for (int i = 0; i < g; ++i) cand.push_back(hist[start + i]);
+        const int candidate_limit = std::min({K + 1, max_tokens - produced, context_slots});
+        for (int i = 0; i < std::min(g, candidate_limit - 1); ++i) cand.push_back(hist[start + i]);
         hist.pop_back();                              // undo tentative; accepted tokens re-appended below
         const int ncand = (int)cand.size();
         total_prop += ncand - 1;                      // guesses beyond the guaranteed t_next
@@ -697,11 +719,12 @@ static int generate_lookup(Model* m, const std::string& sessionId,
     return produced;
 }
 
-int generate(Model* m, const std::string& sessionId, const std::string& prompt, const Sink& sink) {
-    if (!m || !m->model || !m->ctx) return 0;
+int generate(Model* m, const std::string& sessionId, const std::string& prompt,
+             int max_output_tokens, const Sink& sink) {
+    if (!m || !m->model || !m->ctx || max_output_tokens <= 0) return 0;
     m->cancel = false;
-    if (m->draft_ctx) return generate_speculative(m, sessionId, prompt, sink);
-    if (m->lookup)    return generate_lookup(m, sessionId, prompt, sink);
+    if (m->draft_ctx) return generate_speculative(m, sessionId, prompt, max_output_tokens, sink);
+    if (m->lookup)    return generate_lookup(m, sessionId, prompt, max_output_tokens, sink);
 
     const llama_vocab* vocab = llama_model_get_vocab(m->model);
     llama_context*     ctx   = m->ctx;
@@ -738,13 +761,16 @@ int generate(Model* m, const std::string& sessionId, const std::string& prompt, 
     llama_sampler_chain_add(smpl, llama_sampler_init_temp(0.7f));
     llama_sampler_chain_add(smpl, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
 
-    const int  n_ctx      = m->n_ctx;
-    const int  max_tokens = 512;
+    const int  n_ctx      = (int)llama_n_ctx(ctx);
     int        produced   = 0;
     int        n_pos      = m->session_past;
     char       piece[256];
 
     llama_batch batch = llama_batch_get_one(tokens.data(), (int)tokens.size());
+    const int max_tokens = std::min(
+        max_output_tokens,
+        std::max(0, n_ctx - n_pos - batch.n_tokens)
+    );
 
     using clk = std::chrono::steady_clock;
     const auto t_start = clk::now();
@@ -778,11 +804,13 @@ int generate(Model* m, const std::string& sessionId, const std::string& prompt, 
 
     bool hit_stop = false;
     llama_token turn_end_token = -1;
+    llama_token pending_output_token = -1;
     for (int generated = 0; generated < max_tokens; ++generated) {
         if (m->cancel || (sink.is_cancelled && sink.is_cancelled())) { LOGI("cancelled @ %d", generated); break; }
         if (n_pos + batch.n_tokens > n_ctx) { LOGI("context full"); break; }
         if (llama_decode(ctx, batch)) { LOGE("llama_decode failed"); break; }
         n_pos += batch.n_tokens;
+        pending_output_token = -1;  // the previous sampled token is now in the KV cache
         llama_token tok = llama_sampler_sample(smpl, ctx, -1);
         if (llama_vocab_is_eog(vocab, tok) || tok == im_end) {
             turn_end_token = tok;
@@ -791,6 +819,7 @@ int generate(Model* m, const std::string& sessionId, const std::string& prompt, 
         // special=false: never render a control token (e.g. a stray <|im_start|>) as text.
         int n = llama_token_to_piece(vocab, tok, piece, sizeof(piece), 0, false);
         if (n > 0) decoded.append(piece, n);
+        pending_output_token = tok;
         ++produced;
         if (produced == 1) t_first = clk::now();
 
@@ -835,6 +864,17 @@ int generate(Model* m, const std::string& sessionId, const std::string& prompt, 
             m->active_session.clear();
             n_pos = m->system_len;
         }
+    } else if (pending_output_token >= 0 && n_pos < n_ctx) {
+        const bool committed = detail::commit_cache_token(
+            pending_output_token, n_pos, [&](int token, int position) {
+                llama_token output_token = static_cast<llama_token>(token);
+                llama_pos output_position = static_cast<llama_pos>(position);
+                llama_batch output_batch = llama_batch_get_one(&output_token, 1);
+                output_batch.pos = &output_position;
+                return llama_decode(ctx, output_batch);
+            });
+        if (committed) ++n_pos;
+        else LOGE("last output token could not be cached");
     }
 
     const auto t_end = clk::now();
@@ -870,7 +910,8 @@ int run_batched_test(Model* m, const std::vector<std::string>& prompts,
         Sink s;
         s.emit_chunk   = [&on_chunk, i](const std::string& t) { on_chunk(i, t); };
         s.is_cancelled = []() -> bool { return false; };
-        if (!rt->submit((uint32_t)(1000 + i), "batch-test-" + std::to_string(i), prompts[i], s))
+        if (!rt->submit((uint32_t)(1000 + i), "batch-test-" + std::to_string(i),
+                        prompts[i], n_ctx_per_seq, s))
             LOGE("batched: submit %d failed", i);
     }
     rt->run_until_idle();     // interleaved decode across all sequences
