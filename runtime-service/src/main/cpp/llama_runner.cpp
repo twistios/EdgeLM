@@ -419,15 +419,16 @@ static int generate_speculative(Model* m, const std::string& sessionId,
     llama_memory_t     tmem  = llama_get_memory(tctx);
     llama_memory_t     dmem  = llama_get_memory(dctx);
 
-    ensure_system(m);   // seeds system into BOTH contexts (aligned at [0, system_len))
-
     const bool fresh = sessionId.empty() || sessionId != m->active_session;
     if (fresh) {
-        llama_memory_seq_rm(tmem, 0, m->system_len, -1);
-        llama_memory_seq_rm(dmem, 0, m->system_len, -1);
+        // A partial seq_rm is refused by hybrid/recurrent caches, which leaves BOTH
+        // caches intact. ensure_system() clears everything and re-prefills the system.
+        m->system_ready   = false;
         m->active_session = sessionId;
-        m->session_past   = m->system_len;
+        m->session_past   = 0;
     }
+    ensure_system(m);   // seeds system into BOTH contexts (aligned at [0, system_len))
+    if (fresh) m->session_past = m->system_ready ? m->system_len : 0;
     int n_past = m->session_past;   // shared KV length for BOTH contexts
 
     // Tokenize the user turn (target vocab == draft vocab).
@@ -587,13 +588,16 @@ static int generate_lookup(Model* m, const std::string& sessionId,
     const int          n_vocab = llama_vocab_n_tokens(vocab);
     llama_memory_t     mem     = llama_get_memory(ctx);
 
-    ensure_system(m);
     const bool fresh = sessionId.empty() || sessionId != m->active_session;
     if (fresh) {
-        llama_memory_seq_rm(mem, 0, m->system_len, -1);
+        // A partial seq_rm is refused by hybrid/recurrent caches, which leaves BOTH
+        // caches intact. ensure_system() clears everything and re-prefills the system.
+        m->system_ready   = false;
         m->active_session = sessionId;
-        m->session_past   = m->system_len;
+        m->session_past   = 0;
     }
+    ensure_system(m);
+    if (fresh) m->session_past = m->system_ready ? m->system_len : 0;
     int n_past = m->session_past;
 
     // Tokenize this turn; seed the lookup history with the prompt tokens (catches prompt echoes).
@@ -729,15 +733,16 @@ int generate(Model* m, const std::string& sessionId, const std::string& prompt,
     const llama_vocab* vocab = llama_model_get_vocab(m->model);
     llama_context*     ctx   = m->ctx;
 
-    ensure_system(m);
-
     const bool fresh = sessionId.empty() || sessionId != m->active_session;
     if (fresh) {
-        // Keep the cached system prefix; drop everything after it.
-        llama_memory_seq_rm(llama_get_memory(ctx), /*seq=*/0, m->system_len, /*p1=*/-1);
+        // A partial seq_rm is refused by hybrid/recurrent caches, which leaves BOTH
+        // caches intact. ensure_system() clears everything and re-prefills the system.
+        m->system_ready   = false;
         m->active_session = sessionId;
-        m->session_past   = m->system_len;
+        m->session_past   = 0;
     }
+    ensure_system(m);
+    if (fresh) m->session_past = m->system_ready ? m->system_len : 0;
 
     const std::string text = format_turn(prompt);
     const int n_prompt = -llama_tokenize(vocab, text.c_str(), (int)text.size(),
@@ -860,9 +865,11 @@ int generate(Model* m, const std::string& sessionId, const std::string& prompt,
             });
         if (!committed) {
             LOGE("turn-end token could not be cached; resetting the conversation context");
-            llama_memory_seq_rm(llama_get_memory(ctx), 0, m->system_len, -1);
+            // A partial seq_rm is refused by hybrid/recurrent caches. Clear all and re-prefill.
+            m->system_ready   = false;
             m->active_session.clear();
-            n_pos = m->system_len;
+            ensure_system(m);
+            n_pos = m->system_ready ? m->system_len : 0;
         }
     } else if (pending_output_token >= 0 && n_pos < n_ctx) {
         const bool committed = detail::commit_cache_token(
