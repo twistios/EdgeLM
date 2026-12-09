@@ -41,7 +41,13 @@ interface InferenceEngine {
 
     /** Run one generation, streaming into [sink]; returns tokens produced.
      *  Blocking — call off the main thread. */
-    fun generate(session: Session, sessionId: String, prompt: String, sink: TokenSink): Int
+    fun generate(
+        session: Session,
+        sessionId: String,
+        prompt: String,
+        maxOutputTokens: Int,
+        sink: TokenSink,
+    ): Int
 
     /** Cooperative cancel of the in-flight generation on [session]. */
     fun cancel(session: Session)
