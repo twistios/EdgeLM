@@ -873,8 +873,7 @@ int generate(Model* m, const std::string& sessionId, const std::string& prompt,
                 output_batch.pos = &output_position;
                 return llama_decode(ctx, output_batch);
             });
-        if (committed) ++n_pos;
-        else LOGE("last output token could not be cached");
+        if (!committed) LOGE("last output token could not be cached");
     }
 
     const auto t_end = clk::now();
