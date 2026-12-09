@@ -11,6 +11,7 @@ import android.os.Binder
 import android.os.Build
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
+import android.os.Process
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -72,6 +73,8 @@ class EdgeLMService : Service() {
         // up. Generous enough to cover a normal generate, short enough that a wedged one
         // surfaces as an error instead of an eternity.
         const val LOCK_WAIT_MS = 45_000L
+        const val GENERATION_LIMIT_PREFS = "edgelm_generation_limits"
+        const val KEY_BASE_GENERATION_LIMIT = "base_generation_limit"
         // ADPF target per-token work duration. Set deliberately BELOW the observed pace (~59 ms/token
         // at 17 tok/s) so the hint asks the governor to boost clocks toward it. ~25 ms ≈ a 40 tok/s
         // aspiration; the system won't exceed hardware limits, it just stops under-clocking.
@@ -107,6 +110,14 @@ class EdgeLMService : Service() {
     @Volatile private var session: InferenceEngine.Session? = null
     private val requestIds = AtomicLong(1)
     private val cancelled = ConcurrentHashMap<Long, AtomicBoolean>()
+    private val sessionGenerationLimits = SessionGenerationLimitRegistry()
+    private val generationLimitSettings by lazy {
+        val prefs = getSharedPreferences(GENERATION_LIMIT_PREFS, MODE_PRIVATE)
+        GenerationLimitSettings(
+            readStoredValue = { defaultValue -> prefs.getInt(KEY_BASE_GENERATION_LIMIT, defaultValue) },
+            persistValue = { value -> prefs.edit().putInt(KEY_BASE_GENERATION_LIMIT, value).apply() },
+        )
+    }
 
     // Battery/thermal governor consulted by the scheduler to defer background work
     // under heat or low battery (Part 8 hard clamp).
@@ -350,6 +361,25 @@ class EdgeLMService : Service() {
         }.getOrDefault(pkg)
     }
 
+    private fun requireChatCapability(uid: Int) {
+        when (val decision = broker.check(uid, CapabilityBroker.Capability.CHAT)) {
+            CapabilityBroker.Decision.Allow -> Unit
+            is CapabilityBroker.Decision.Deny -> throw SecurityException("EdgeLM: ${decision.reason}")
+            is CapabilityBroker.Decision.NeedsConsent -> throw SecurityException(
+                "EdgeLM: consent required for '${decision.capability.id}' — " +
+                    "call EdgeLM.permissions().request(...)"
+            )
+        }
+    }
+
+    private fun resolveGenerationLimit(uid: Int, sessionId: String, turnLimit: Int?): Int =
+        GenerationLimitPolicy.resolveLimit(
+            baseLimit = generationLimitSettings.load(),
+            sessionLimit = sessionGenerationLimits.get(uid, sessionId),
+            turnLimit = turnLimit,
+            remainingContext = Int.MAX_VALUE,
+        )
+
     /** Route a request to the batched engine if enabled, else the default serialized path.
      *  Both front doors (Binder + HTTP) go through here. */
     private fun dispatchInference(
@@ -362,9 +392,13 @@ class EdgeLMService : Service() {
         isCancelled: () -> Boolean,
         system: String = "",
         grammar: String = "",
+        turnLimit: Int? = null,
     ): EdgeLMHttpServer.GenStats {
+        val effectiveLimit = resolveGenerationLimit(uid, sessionId, turnLimit)
         val b = batchedSession
-            ?: return runInference(sessionId, prompt, priority, caller, onToken, isCancelled, system, grammar)
+            ?: return runInference(
+                sessionId, prompt, priority, caller, effectiveLimit, onToken, isCancelled, system, grammar,
+            )
         // NOTE: the batched engine uses its own COW system template; per-request system
         // prompts aren't applied there yet (documented limitation).
         // Batched path: concurrent decode, no scheduler lock. Mirror the notification/idle
@@ -372,7 +406,7 @@ class EdgeLMService : Service() {
         cancelIdleUnload()
         activeApp = caller; activeCount.incrementAndGet(); updateNotification()
         return try {
-            b.generate(uid, sessionId, prompt, priority, onToken, isCancelled).also {
+            b.generate(uid, sessionId, prompt, priority, effectiveLimit, onToken, isCancelled).also {
                 if (it.elapsedMs > 0 && it.tokenCount > 0) lastTps = it.tokenCount * 1000.0 / it.elapsedMs
             }
         } finally {
@@ -406,6 +440,7 @@ class EdgeLMService : Service() {
         prompt: String,
         priority: AIScheduler.Priority,
         caller: String,
+        maxOutputTokens: Int,
         onToken: (String) -> Unit,
         isCancelled: () -> Boolean,
         system: String = "",
@@ -468,7 +503,7 @@ class EdgeLMService : Service() {
             }
             engine.setSystemPrompt(session!!, system)   // apply the OpenAI system message (default "" = built-in)
             engine.setGrammar(session!!, grammar)        // constrain output if a grammar was set ("" = free)
-            val n = engine.generate(session!!, sessionId, prompt, sink)
+            val n = engine.generate(session!!, sessionId, prompt, maxOutputTokens, sink)
             val elapsed = System.currentTimeMillis() - started
             if (elapsed > 0 && n > 0) lastTps = n * 1000.0 / elapsed
             val ttft = if (firstTokenNs > 0L) (firstTokenNs - startNs) / 1_000_000L else 0L
@@ -1247,7 +1282,7 @@ class EdgeLMService : Service() {
         Log.i(TAG, "multimodal generate start: cap=${cap.id} bytes=${bytes.size}")
         try {
             cancelIdleUnload()          // don't free the model we're about to use
-            val n = NativeBridge.visionGenerate(handle, prompt, bytes, sink)
+            val n = NativeBridge.visionGenerate(handle, prompt, bytes, generationLimitSettings.load(), sink)
             // Timed, so a "hang" report can be checked against a number. The encode happens
             // before the first token, so wall-clock here is the user-visible latency.
             Log.i(TAG, "multimodal generate done: cap=${cap.id} tokens=$n in ${System.currentTimeMillis() - t0}ms")
@@ -1430,7 +1465,23 @@ class EdgeLMService : Service() {
     private val binder = object : IEdgeLMService.Stub() {
 
         override fun submit(model: String, sessionId: String, prompt: String,
-                            priority: Int, callback: ITokenCallback): Long {
+                            priority: Int, callback: ITokenCallback): Long =
+            enqueueChatRequest(model, sessionId, prompt, priority, null, callback)
+
+        override fun submitWithLimit(model: String, sessionId: String, prompt: String,
+                                     priority: Int, turnMaxTokens: Int,
+                                     callback: ITokenCallback): Long =
+            enqueueChatRequest(model, sessionId, prompt, priority, turnMaxTokens, callback)
+
+        private fun enqueueChatRequest(
+            model: String,
+            sessionId: String,
+            prompt: String,
+            priority: Int,
+            turnLimit: Int?,
+            callback: ITokenCallback,
+        ): Long {
+            require(turnLimit == null || turnLimit > 0) { "Turn generation limit must be positive" }
             val id = requestIds.getAndIncrement()
             val cancelFlag = AtomicBoolean(false)
             cancelled[id] = cancelFlag
@@ -1483,6 +1534,7 @@ class EdgeLMService : Service() {
                         uid,
                         onToken = { runCatching { callback.onTokens(it) } },
                         isCancelled = { cancelFlag.get() },
+                        turnLimit = turnLimit,
                     )
                     callback.onDone(stats.tokenCount, stats.elapsedMs)
                 } catch (t: Throwable) {
@@ -1492,6 +1544,18 @@ class EdgeLMService : Service() {
                 }
             }
             return id
+        }
+
+        override fun setSessionGenerationLimit(sessionId: String, maxTokens: Int) {
+            val uid = Binder.getCallingUid()
+            requireChatCapability(uid)
+            sessionGenerationLimits.set(uid, sessionId, maxTokens)
+        }
+
+        override fun clearSessionGenerationLimit(sessionId: String) {
+            val uid = Binder.getCallingUid()
+            requireChatCapability(uid)
+            sessionGenerationLimits.set(uid, sessionId, null)
         }
 
         override fun cancel(requestId: Long) {
@@ -1589,6 +1653,18 @@ class EdgeLMService : Service() {
                 }
             }
             return id
+        }
+
+        override fun getBaseGenerationLimit(): Int = generationLimitSettings.load()
+
+        override fun setBaseGenerationLimit(maxTokens: Int) {
+            val callerUid = Binder.getCallingUid()
+            if (!GenerationLimitPolicy.canSetBaseLimit(callerUid, Process.myUid())) {
+                throw SecurityException("Only the Runtime app can change the base generation limit")
+            }
+            check(generationLimitSettings.save(maxTokens)) {
+                "Base generation limit must be a positive integer"
+            }
         }
 
         /**
