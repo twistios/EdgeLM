@@ -46,9 +46,10 @@ class LlamaCppEngine : InferenceEngine {
         session: InferenceEngine.Session,
         sessionId: String,
         prompt: String,
+        maxOutputTokens: Int,
         sink: InferenceEngine.TokenSink,
     ): Int = NativeBridge.generate(
-        session.native(), sessionId, prompt,
+        session.native(), sessionId, prompt, maxOutputTokens,
         object : NativeBridge.TokenSink {
             override fun onChunk(text: String) = sink.onChunk(text)
             override fun isCancelled(): Boolean = sink.isCancelled()

@@ -164,6 +164,7 @@ async function loadModels() {
   body.innerHTML = models.map((m) => {
     const state = [];
     if (m.active) state.push(`<span class="badge green">active</span>`);
+    if (m.imported) state.push(`<span class="badge blue">local import</span>`);
     // A multimodal model is two artifacts. `installed` only tracks the LLM, so call out the
     // half-installed case instead of showing a reassuring "installed" that can't load.
     if (m.installed && m.ready === false) state.push(`<span class="badge amber">projector missing</span>`);
@@ -187,8 +188,10 @@ async function loadModels() {
       // caller holds the capability, so "Activate" on one would swap out the chat model.
       const chat = !m.kind || m.kind === "chat";
       if (chat && !m.active) actions.push(`<button class="btn sm" data-activate="${esc(m.id)}">Activate</button>`);
-      const pinned = m.pinned_version >= 0;
-      actions.push(`<button class="btn sm ghost" data-pin="${esc(m.id)}" data-pinned="${pinned}">${pinned ? "Unpin" : "Pin"}</button>`);
+      if (!m.imported) {
+        const pinned = m.pinned_version >= 0;
+        actions.push(`<button class="btn sm ghost" data-pin="${esc(m.id)}" data-pinned="${pinned}">${pinned ? "Unpin" : "Pin"}</button>`);
+      }
     }
     return `<tr data-model-id="${esc(m.id)}">
       <td><strong>${esc(m.name)}</strong><br><span class="mono muted">${esc(m.id)}</span></td>

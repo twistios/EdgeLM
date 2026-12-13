@@ -46,7 +46,7 @@ object Hub {
             return bestInFamily(family, ramMb)
         }
         val (id, version) = request.split("@").let { it[0] to it.getOrNull(1)?.toIntOrNull() }
-        val spec = ModelCatalog.byId(id) ?: return null
+        val spec = ModelCatalog.byId(ctx, id) ?: return null
         if (version != null && spec.version != version) return null
         return spec
     }

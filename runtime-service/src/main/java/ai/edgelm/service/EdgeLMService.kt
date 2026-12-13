@@ -11,6 +11,7 @@ import android.os.Binder
 import android.os.Build
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
+import android.os.Process
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -32,6 +33,12 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+
+internal fun chatModelUnavailableMessage(hasInstalledChatModel: Boolean): String =
+    if (hasInstalledChatModel)
+        "no model selected — open the EdgeLM Runtime app and select an installed model"
+    else
+        "no model installed — open the EdgeLM Runtime app to download one"
 
 /**
  * The shared EdgeLM runtime.
@@ -66,6 +73,8 @@ class EdgeLMService : Service() {
         // up. Generous enough to cover a normal generate, short enough that a wedged one
         // surfaces as an error instead of an eternity.
         const val LOCK_WAIT_MS = 45_000L
+        const val GENERATION_LIMIT_PREFS = "edgelm_generation_limits"
+        const val KEY_BASE_GENERATION_LIMIT = "base_generation_limit"
         // ADPF target per-token work duration. Set deliberately BELOW the observed pace (~59 ms/token
         // at 17 tok/s) so the hint asks the governor to boost clocks toward it. ~25 ms ≈ a 40 tok/s
         // aspiration; the system won't exceed hardware limits, it just stops under-clocking.
@@ -84,13 +93,13 @@ class EdgeLMService : Service() {
     @Volatile private var lastTps: Double = 0.0      // last decode speed (tok/s)
 
     // The active model is chosen in the picker UI; the engine loads whatever the
-    // ModelStore pointer resolves to (or "" when nothing is installed yet).
+    // ModelStore pointer resolves to (or "" when no model is selected).
     private fun currentModelPath(): String = ModelStore.activePath(this)
 
     /** Friendly name of the loaded model for the notification (falls back to id). */
     private fun activeModelName(): String {
         val id = ModelStore.activeId(this) ?: return "model"
-        return ModelCatalog.byId(id)?.name ?: id
+        return ModelCatalog.byId(this, id)?.name ?: id
     }
 
     // The pluggable inference backend (docs/ENGINE-ABSTRACTION.md), re-resolved per load via
@@ -101,6 +110,14 @@ class EdgeLMService : Service() {
     @Volatile private var session: InferenceEngine.Session? = null
     private val requestIds = AtomicLong(1)
     private val cancelled = ConcurrentHashMap<Long, AtomicBoolean>()
+    private val sessionGenerationLimits = SessionGenerationLimitRegistry()
+    private val generationLimitSettings by lazy {
+        val prefs = getSharedPreferences(GENERATION_LIMIT_PREFS, MODE_PRIVATE)
+        GenerationLimitSettings(
+            readStoredValue = { defaultValue -> prefs.getInt(KEY_BASE_GENERATION_LIMIT, defaultValue) },
+            persistValue = { value -> prefs.edit().putInt(KEY_BASE_GENERATION_LIMIT, value).apply() },
+        )
+    }
 
     // Battery/thermal governor consulted by the scheduler to defer background work
     // under heat or low battery (Part 8 hard clamp).
@@ -171,7 +188,7 @@ class EdgeLMService : Service() {
     /** Choose the inference engine for the active model + this device (Phase C routing).
      *  Resolves to llama.cpp until the LiteRT-LM backend is enabled (see EngineRegistry). */
     private fun resolveEngine(): InferenceEngine {
-        val spec = ModelStore.activeId(this)?.let { ModelCatalog.byId(it) }
+        val spec = ModelStore.activeId(this)?.let { ModelCatalog.byId(this, it) }
         return EngineRegistry.select(spec, DeviceProfile.current())
     }
 
@@ -344,6 +361,25 @@ class EdgeLMService : Service() {
         }.getOrDefault(pkg)
     }
 
+    private fun requireChatCapability(uid: Int) {
+        when (val decision = broker.check(uid, CapabilityBroker.Capability.CHAT)) {
+            CapabilityBroker.Decision.Allow -> Unit
+            is CapabilityBroker.Decision.Deny -> throw SecurityException("EdgeLM: ${decision.reason}")
+            is CapabilityBroker.Decision.NeedsConsent -> throw SecurityException(
+                "EdgeLM: consent required for '${decision.capability.id}' — " +
+                    "call EdgeLM.permissions().request(...)"
+            )
+        }
+    }
+
+    private fun resolveGenerationLimit(uid: Int, sessionId: String, turnLimit: Int?): Int =
+        GenerationLimitPolicy.resolveLimit(
+            baseLimit = generationLimitSettings.load(),
+            sessionLimit = sessionGenerationLimits.get(uid, sessionId),
+            turnLimit = turnLimit,
+            remainingContext = Int.MAX_VALUE,
+        )
+
     /** Route a request to the batched engine if enabled, else the default serialized path.
      *  Both front doors (Binder + HTTP) go through here. */
     private fun dispatchInference(
@@ -356,9 +392,13 @@ class EdgeLMService : Service() {
         isCancelled: () -> Boolean,
         system: String = "",
         grammar: String = "",
+        turnLimit: Int? = null,
     ): EdgeLMHttpServer.GenStats {
+        val effectiveLimit = resolveGenerationLimit(uid, sessionId, turnLimit)
         val b = batchedSession
-            ?: return runInference(sessionId, prompt, priority, caller, onToken, isCancelled, system, grammar)
+            ?: return runInference(
+                sessionId, prompt, priority, caller, effectiveLimit, onToken, isCancelled, system, grammar,
+            )
         // NOTE: the batched engine uses its own COW system template; per-request system
         // prompts aren't applied there yet (documented limitation).
         // Batched path: concurrent decode, no scheduler lock. Mirror the notification/idle
@@ -366,7 +406,7 @@ class EdgeLMService : Service() {
         cancelIdleUnload()
         activeApp = caller; activeCount.incrementAndGet(); updateNotification()
         return try {
-            b.generate(uid, sessionId, prompt, priority, onToken, isCancelled).also {
+            b.generate(uid, sessionId, prompt, priority, effectiveLimit, onToken, isCancelled).also {
                 if (it.elapsedMs > 0 && it.tokenCount > 0) lastTps = it.tokenCount * 1000.0 / it.elapsedMs
             }
         } finally {
@@ -400,6 +440,7 @@ class EdgeLMService : Service() {
         prompt: String,
         priority: AIScheduler.Priority,
         caller: String,
+        maxOutputTokens: Int,
         onToken: (String) -> Unit,
         isCancelled: () -> Boolean,
         system: String = "",
@@ -462,7 +503,7 @@ class EdgeLMService : Service() {
             }
             engine.setSystemPrompt(session!!, system)   // apply the OpenAI system message (default "" = built-in)
             engine.setGrammar(session!!, grammar)        // constrain output if a grammar was set ("" = free)
-            val n = engine.generate(session!!, sessionId, prompt, sink)
+            val n = engine.generate(session!!, sessionId, prompt, maxOutputTokens, sink)
             val elapsed = System.currentTimeMillis() - started
             if (elapsed > 0 && n > 0) lastTps = n * 1000.0 / elapsed
             val ttft = if (firstTokenNs > 0L) (firstTokenNs - startNs) / 1_000_000L else 0L
@@ -592,7 +633,7 @@ class EdgeLMService : Service() {
         val active = ModelStore.activeId(this)
         val ram = deviceRamMb()
         val arr = org.json.JSONArray()
-        ModelCatalog.models.forEach { spec ->
+        ModelCatalog.allModels(this).forEach { spec ->
             val installed = ModelStore.isInstalled(this, spec.id)
             // A multimodal model is TWO artifacts (LLM + mmproj projector). "installed" only
             // tracks the LLM, so a half-downloaded vision/audio model looks ready but can't
@@ -607,6 +648,7 @@ class EdgeLMService : Service() {
                 .put("size_mb", spec.sizeMb)
                 .put("version", spec.version)
                 .put("kind", spec.kind)
+                .put("imported", spec.imported)
                 .put("family", ai.edgelm.runtime.Hub.familyOf(spec))
                 .put("installed", installed)
                 .put("mmproj_installed", mmprojInstalled)
@@ -626,6 +668,9 @@ class EdgeLMService : Service() {
         val spec = ai.edgelm.runtime.Hub.resolve(this, model)
             ?: return org.json.JSONObject()
                 .put("error", "could not resolve '$model' to a device-fit model").toString()
+        if (spec.imported) {
+            return org.json.JSONObject().put("id", spec.id).put("status", "already_imported").toString()
+        }
         // Same RAM gate the picker enforces. The CLI and the desktop Hub both reach this
         // endpoint directly, so a check that lived only in the Android UI would be trivially
         // bypassed — and the failure it prevents (a model that loads but is unusably slow)
@@ -650,8 +695,11 @@ class EdgeLMService : Service() {
 
     /** Pin/unpin [model] to its installed version (Hub rollback support). */
     private fun edgePin(model: String, pinned: Boolean): String {
-        if (ModelCatalog.byId(model) == null)
-            return org.json.JSONObject().put("error", "unknown model '$model'").toString()
+        val spec = ModelCatalog.byId(this, model)
+            ?: return org.json.JSONObject().put("error", "unknown model '$model'").toString()
+        if (spec.imported)
+            return org.json.JSONObject().put("error",
+                "'$model' was imported locally and cannot be pinned or rolled back").toString()
         if (pinned) ai.edgelm.runtime.Hub.pin(this, model) else ai.edgelm.runtime.Hub.unpin(this, model)
         return org.json.JSONObject()
             .put("id", model).put("pinned", pinned)
@@ -660,7 +708,7 @@ class EdgeLMService : Service() {
 
     /** Make [model] the active one for subsequent inference (must be installed). */
     private fun edgeActivate(model: String): String {
-        val spec = ModelCatalog.byId(model)
+        val spec = ModelCatalog.byId(this, model)
             ?: return org.json.JSONObject().put("error", "unknown model '$model'").toString()
         if (!ModelStore.isInstalled(this, spec.id))
             return org.json.JSONObject().put("error", "model '$model' is not installed").toString()
@@ -1234,7 +1282,7 @@ class EdgeLMService : Service() {
         Log.i(TAG, "multimodal generate start: cap=${cap.id} bytes=${bytes.size}")
         try {
             cancelIdleUnload()          // don't free the model we're about to use
-            val n = NativeBridge.visionGenerate(handle, prompt, bytes, sink)
+            val n = NativeBridge.visionGenerate(handle, prompt, bytes, generationLimitSettings.load(), sink)
             // Timed, so a "hang" report can be checked against a number. The encode happens
             // before the first token, so wall-clock here is the user-visible latency.
             Log.i(TAG, "multimodal generate done: cap=${cap.id} tokens=$n in ${System.currentTimeMillis() - t0}ms")
@@ -1424,7 +1472,23 @@ class EdgeLMService : Service() {
     private val binder = object : IEdgeLMService.Stub() {
 
         override fun submit(model: String, sessionId: String, prompt: String,
-                            priority: Int, callback: ITokenCallback): Long {
+                            priority: Int, callback: ITokenCallback): Long =
+            enqueueChatRequest(model, sessionId, prompt, priority, null, callback)
+
+        override fun submitWithLimit(model: String, sessionId: String, prompt: String,
+                                     priority: Int, turnMaxTokens: Int,
+                                     callback: ITokenCallback): Long =
+            enqueueChatRequest(model, sessionId, prompt, priority, turnMaxTokens, callback)
+
+        private fun enqueueChatRequest(
+            model: String,
+            sessionId: String,
+            prompt: String,
+            priority: Int,
+            turnLimit: Int?,
+            callback: ITokenCallback,
+        ): Long {
+            require(turnLimit == null || turnLimit > 0) { "Turn generation limit must be positive" }
             val id = requestIds.getAndIncrement()
             val cancelFlag = AtomicBoolean(false)
             cancelled[id] = cancelFlag
@@ -1462,7 +1526,10 @@ class EdgeLMService : Service() {
 
             worker.execute {
                 if (session == null && currentModelPath().isEmpty()) {
-                    callback.onError("no model installed — open the EdgeLM Runtime app to download one")
+                    val hasInstalledChatModel = ModelCatalog.allModels(this@EdgeLMService).any { spec ->
+                        spec.kind == "chat" && ModelStore.isReady(this@EdgeLMService, spec)
+                    }
+                    callback.onError(chatModelUnavailableMessage(hasInstalledChatModel))
                     cancelled.remove(id); return@execute
                 }
                 try {
@@ -1474,6 +1541,7 @@ class EdgeLMService : Service() {
                         uid,
                         onToken = { runCatching { callback.onTokens(it) } },
                         isCancelled = { cancelFlag.get() },
+                        turnLimit = turnLimit,
                     )
                     callback.onDone(stats.tokenCount, stats.elapsedMs)
                 } catch (t: Throwable) {
@@ -1483,6 +1551,18 @@ class EdgeLMService : Service() {
                 }
             }
             return id
+        }
+
+        override fun setSessionGenerationLimit(sessionId: String, maxTokens: Int) {
+            val uid = Binder.getCallingUid()
+            requireChatCapability(uid)
+            sessionGenerationLimits.set(uid, sessionId, maxTokens)
+        }
+
+        override fun clearSessionGenerationLimit(sessionId: String) {
+            val uid = Binder.getCallingUid()
+            requireChatCapability(uid)
+            sessionGenerationLimits.set(uid, sessionId, null)
         }
 
         override fun cancel(requestId: Long) {
@@ -1580,6 +1660,18 @@ class EdgeLMService : Service() {
                 }
             }
             return id
+        }
+
+        override fun getBaseGenerationLimit(): Int = generationLimitSettings.load()
+
+        override fun setBaseGenerationLimit(maxTokens: Int) {
+            val callerUid = Binder.getCallingUid()
+            if (!GenerationLimitPolicy.canSetBaseLimit(callerUid, Process.myUid())) {
+                throw SecurityException("Only the Runtime app can change the base generation limit")
+            }
+            check(generationLimitSettings.save(maxTokens)) {
+                "Base generation limit must be a positive integer"
+            }
         }
 
         /**

@@ -1,0 +1,18 @@
+<resources>
+    <dimen name="generation_limit_card_horizontal_padding">18dp</dimen>
+    <dimen name="generation_limit_card_vertical_padding">16dp</dimen>
+    <dimen name="generation_limit_section_top_margin">18dp</dimen>
+    <dimen name="generation_limit_title_text_size">16sp</dimen>
+    <dimen name="generation_limit_explanation_text_size">12.5sp</dimen>
+    <dimen name="generation_limit_explanation_top_padding">6dp</dimen>
+    <dimen name="generation_limit_explanation_bottom_padding">12dp</dimen>
+    <dimen name="generation_limit_input_text_size">16sp</dimen>
+    <dimen name="generation_limit_input_horizontal_padding">12dp</dimen>
+    <dimen name="generation_limit_input_vertical_padding">10dp</dimen>
+    <dimen name="generation_limit_unit_text_size">13sp</dimen>
+    <dimen name="generation_limit_unit_start_padding">10dp</dimen>
+    <dimen name="generation_limit_save_text_size">14sp</dimen>
+    <dimen name="generation_limit_save_top_margin">10dp</dimen>
+    <dimen name="generation_limit_status_text_size">12sp</dimen>
+    <dimen name="generation_limit_status_top_padding">8dp</dimen>
+</resources>

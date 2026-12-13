@@ -17,9 +17,12 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.text.InputType
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewTreeObserver
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.Button
@@ -37,6 +40,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import ai.edgelm.contract.IEdgeLMService
 import ai.edgelm.contract.ITokenCallback
+import kotlin.math.abs
 
 /**
  * A minimal chat playground to verify the runtime + active model actually work.
@@ -77,6 +81,17 @@ class PlaygroundActivity : ComponentActivity() {
     // The assistant bubble currently being streamed into.
     private var streamingView: TextView? = null
     private val streamBuffer = StringBuilder()
+
+    // Auto-follow is a user intention, not a distance measurement: it only changes when the
+    // user scrolls, never when Markdown reflow changes the bubble height mid-stream.
+    private val autoScrollPolicy = PlaygroundAutoScrollPolicy()
+    private var touchActive = false
+    private var touchStartX = 0f
+    private var touchStartY = 0f
+    private var touchStoppedFollowing = false
+    private var touchDraggedTowardEnd = false
+    private var pendingScroll: ViewTreeObserver.OnPreDrawListener? = null
+    private var pendingFollowDelay: Runnable? = null
 
     // ---- Modality ------------------------------------------------------------
     // The Playground exists to prove the runtime works end to end without a second app
@@ -214,10 +229,102 @@ class PlaygroundActivity : ComponentActivity() {
 
         // Transcript
         transcript = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        scroller = ScrollView(this).apply {
+        scroller = object : ScrollView(this) {
+            override fun fling(velocityY: Int) {
+                // ScrollView negates touch velocity before fling; negative scroll velocity moves
+                // toward earlier transcript entries and must cancel auto-follow.
+                if (autoScrollPolicy.flingMovesAwayFromEnd(velocityY)) stopAutoFollowing()
+                super.fling(velocityY)
+            }
+        }.apply {
             layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f)
             isFillViewport = true
             addView(transcript)
+            setOnTouchListener { v, e ->
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        touchActive = true
+                        touchStartX = e.x
+                        touchStartY = e.y
+                        touchStoppedFollowing = false
+                        touchDraggedTowardEnd = false
+                        cancelPendingScroll()  // never scroll against the user's finger
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        if (autoScrollPolicy.hasDraggedTowardEnd(
+                                touchStartY = touchStartY,
+                                currentTouchY = e.y,
+                                minimumMovementPx = dp(8).toFloat(),
+                            )
+                        ) {
+                            touchDraggedTowardEnd = true
+                        }
+                        // Stop following at the first clear downward finger movement, before the
+                        // fling even starts — no layout measurement involved here. The deadzone
+                        // keeps a tap's jitter from ending it.
+                        if (autoScrollPolicy.hasDraggedAwayFromEnd(
+                                touchStartY = touchStartY,
+                                currentTouchY = e.y,
+                                minimumMovementPx = dp(8).toFloat(),
+                            )
+                        ) {
+                            if (autoScrollPolicy.isFollowing) {
+                                touchStoppedFollowing = true
+                                stopAutoFollowing()
+                            }
+                        }
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        if (autoScrollPolicy.hasDraggedTowardEnd(
+                                touchStartY = touchStartY,
+                                currentTouchY = e.y,
+                                minimumMovementPx = dp(8).toFloat(),
+                            )
+                        ) {
+                            touchDraggedTowardEnd = true
+                        }
+                        val maxScroll = (transcript.height - scroller.height).coerceAtLeast(0)
+                        val resumeAfterDrag = !autoScrollPolicy.isFollowing &&
+                            autoScrollPolicy.shouldResumeAfterScroll(
+                                currentScrollY = scroller.scrollY,
+                                maxScrollY = maxScroll,
+                                bottomTolerance = dp(48),
+                                directUserDrag = touchDraggedTowardEnd && !touchStoppedFollowing,
+                            )
+                        touchActive = false
+                        touchDraggedTowardEnd = false
+                        if (resumeAfterDrag) resumeAutoFollowing()
+                        // A tap is a click; announce it so accessibility (and lint) sees one,
+                        // but leave the gesture itself to ScrollView (we return false below).
+                        if (abs(e.x - touchStartX) < dp(4) && abs(e.y - touchStartY) < dp(4)) {
+                            v.performClick()
+                        }
+                        if (autoScrollPolicy.isFollowing) requestAutoFollow()
+                    }
+                    MotionEvent.ACTION_CANCEL -> {
+                        touchActive = false
+                        touchDraggedTowardEnd = false
+                        if (autoScrollPolicy.isFollowing) requestAutoFollow()
+                    }
+                }
+                false  // ScrollView still receives the gesture
+            }
+            setOnGenericMotionListener { _, e ->
+                // Wheel/trackpad scrolling doesn't produce touch events on the ScrollView.
+                // AXIS_VSCROLL is positive when the wheel moves the viewport up (content
+                // down), i.e. the user scrolls toward older output.
+                if (e.actionMasked == MotionEvent.ACTION_SCROLL) {
+                    val axis = e.getAxisValue(MotionEvent.AXIS_VSCROLL)
+                    if (axis > 0f) stopAutoFollowing()
+                    else if (axis < 0f) {
+                        val maxScroll = (transcript.height - scroller.height).coerceAtLeast(0)
+                        if (!autoScrollPolicy.isFollowing &&
+                            scroller.scrollY >= maxScroll - dp(48)
+                        ) resumeAutoFollowing()
+                    }
+                }
+                false
+            }
         }
         root.addView(scroller)
         addBubble("Send a prompt to check the runtime is answering. Uses the active model.",
@@ -337,6 +444,8 @@ class PlaygroundActivity : ComponentActivity() {
         updateStatus()
     }
     override fun onDestroy() {
+        cancelPendingFollowDelay()
+        cancelPendingScroll()
         super.onDestroy()
         speaker.shutdown()      // release the TTS engine's connection
     }
@@ -361,14 +470,22 @@ class PlaygroundActivity : ComponentActivity() {
     private fun updateStatus() {
         val svc = service
         val warm = runCatching { svc?.warmModels()?.firstOrNull() }.getOrNull()
-        val active = ModelStore.activeId(this)?.let { ModelCatalog.byId(it)?.name ?: it }
-        statusLine.text = when {
-            svc == null -> "○ Connecting to runtime…"
-            active == null -> "● Connected · no model installed — download one first"
-            warm != null -> "● Connected · $warm (warm)"
-            else -> "● Connected · $active (loads on first message)"
+        val active = ModelStore.activeId(this)?.let { ModelCatalog.byId(this, it)?.name ?: it }
+        val hasInstalledChatModel = ModelCatalog.allModels(this).any { spec ->
+            spec.kind == "chat" && ModelStore.isReady(this, spec)
         }
-        statusLine.setTextColor(if (svc != null && active != null) green else if (svc == null) steel else red)
+        statusLine.text = playgroundStatusText(
+            connected = svc != null,
+            hasInstalledChatModel = hasInstalledChatModel,
+            activeModel = active,
+            warmModel = warm,
+        )
+        statusLine.setTextColor(when {
+            svc == null -> steel
+            active != null -> green
+            hasInstalledChatModel -> steel
+            else -> red
+        })
     }
 
     // ---- Modality switching ---------------------------------------------------
@@ -862,17 +979,24 @@ class PlaygroundActivity : ComponentActivity() {
             runOnUiThread {
                 if (streamBuffer.isEmpty()) streamingView?.text = ""
                 streamBuffer.append(chunk)
+                when (val decision = autoScrollPolicy.onOutputChanged(SystemClock.uptimeMillis())) {
+                    PlaygroundAutoScrollPolicy.Decision.Disabled -> Unit
+                    PlaygroundAutoScrollPolicy.Decision.Follow -> cancelPendingFollowDelay()
+                    is PlaygroundAutoScrollPolicy.Decision.Wait ->
+                        scheduleFollowDelay(decision.remainingMillis)
+                }
                 streamingView?.text = markdown(streamBuffer.toString())
                 // Speak complete sentences as they land, so the reply starts within a second
                 // or two of the first token rather than after the last one.
                 if (replyShouldSpeak) speaker.speakIncremental(streamBuffer.toString())
                 if (collect) { captionLog.append(chunk); updateModeUi() }
-                scrollToBottom()
+                requestAutoFollow()
             }
         }
         override fun onDone(tokenCount: Int, elapsedMs: Long) = runOnUiThread {
             if (streamBuffer.isEmpty()) streamingView?.text = "(no output)"
             else streamingView?.text = markdown(streamBuffer.toString())   // final, settled pass
+            requestAutoFollow()
             statusLine.text = if (unit == "utterances") {
                 "✓ $tokenCount ${if (tokenCount == 1) "utterance" else "utterances"}"
             } else {
@@ -965,6 +1089,9 @@ class PlaygroundActivity : ComponentActivity() {
     private var replyShouldSpeak = false
 
     private fun clearChat() {
+        autoScrollPolicy.resumeFollowing()
+        cancelPendingFollowDelay()
+        cancelPendingScroll()
         if (capturing) stopCaptions()
         if (recordingClip) recordingClip = false
         if (generating) stopGeneration()
@@ -991,6 +1118,7 @@ class PlaygroundActivity : ComponentActivity() {
             this.text = text; textSize = 15f; setTextColor(color)
             setPadding(dp(14), dp(11), dp(14), dp(11))
             background = bubbleBg(assistant)
+            setTextIsSelectable(true)
         }
         val lp = LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
             topMargin = dp(8)
@@ -1004,7 +1132,7 @@ class PlaygroundActivity : ComponentActivity() {
             addView(bubble, lp)
         }
         transcript.addView(wrap)
-        scrollToBottom()
+        if (autoScrollPolicy.isFollowing) scrollToBottom()
         return bubble
     }
 
@@ -1071,7 +1199,96 @@ class PlaygroundActivity : ComponentActivity() {
         )
     )
 
-    private fun scrollToBottom() = scroller.post { scroller.fullScroll(View.FOCUS_DOWN) }
+    private fun cancelPendingScroll() {
+        pendingScroll?.let { scroller.viewTreeObserver.removeOnPreDrawListener(it) }
+        pendingScroll = null
+    }
+
+    private fun cancelPendingFollowDelay() {
+        pendingFollowDelay?.let { scroller.removeCallbacks(it) }
+        pendingFollowDelay = null
+    }
+
+    private fun stopAutoFollowing() {
+        autoScrollPolicy.stopFollowing()
+        cancelPendingFollowDelay()
+        cancelPendingScroll()
+    }
+
+    private fun resumeAutoFollowing() {
+        autoScrollPolicy.resumeFollowing()
+    }
+
+    private fun scheduleFollowDelay(remainingMillis: Long) {
+        if (pendingFollowDelay != null) return
+        val callback = object : Runnable {
+            override fun run() {
+                if (pendingFollowDelay !== this) return
+                pendingFollowDelay = null
+                requestAutoFollow()
+                scroller.postInvalidateOnAnimation()
+            }
+        }
+        pendingFollowDelay = callback
+        scroller.postDelayed(callback, remainingMillis)
+    }
+
+    private fun requestAutoFollow() {
+        if (!autoScrollPolicy.isFollowing || touchActive) return
+        cancelPendingScroll()
+        val listener = object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                scroller.viewTreeObserver.removeOnPreDrawListener(this)
+                pendingScroll = null
+                if (!autoScrollPolicy.isFollowing || touchActive) return true
+                val target = (transcript.height - scroller.height).coerceAtLeast(0)
+                val currentScrollY = scroller.scrollY
+                if (target < currentScrollY) {
+                    if (autoScrollPolicy.shouldAdjustAfterLayoutShrink(target, currentScrollY)) {
+                        scroller.scrollTo(0, target)
+                    }
+                    return true
+                }
+                if (target == currentScrollY) return true
+
+                when (val decision = autoScrollPolicy.onScrollRequired(SystemClock.uptimeMillis())) {
+                    PlaygroundAutoScrollPolicy.Decision.Disabled -> Unit
+                    PlaygroundAutoScrollPolicy.Decision.Follow -> {
+                        scroller.scrollTo(0, target)
+                    }
+                    is PlaygroundAutoScrollPolicy.Decision.Wait -> {
+                        scheduleFollowDelay(decision.remainingMillis)
+                    }
+                }
+                return true
+            }
+        }
+        pendingScroll = listener
+        scroller.viewTreeObserver.addOnPreDrawListener(listener)
+        scroller.postInvalidateOnAnimation()
+    }
+
+    /**
+     * Pin the newest output to the bottom, but only in a frame the user hasn't touch-interrupted
+     * since the token arrived. Computing the target at pre-draw (instead of in
+     * a posted runnable) avoids applying a scroll to an intermediate layout, and coalescing
+     * keeps us at one scroll per frame even when tokens arrive faster than frames.
+     */
+    private fun scrollToBottom() {
+        cancelPendingScroll()
+        val listener = object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                scroller.viewTreeObserver.removeOnPreDrawListener(this)
+                pendingScroll = null
+                if (!autoScrollPolicy.isFollowing || touchActive) return true
+                val target = (transcript.height - scroller.height).coerceAtLeast(0)
+                scroller.scrollTo(0, target)
+                return true
+            }
+        }
+        pendingScroll = listener
+        scroller.viewTreeObserver.addOnPreDrawListener(listener)
+    }
     private fun toastLine(msg: String) { statusLine.text = msg; statusLine.setTextColor(red) }
 
     private fun bubbleBg(assistant: Boolean) = GradientDrawable().apply {
@@ -1110,4 +1327,18 @@ class PlaygroundActivity : ComponentActivity() {
         }
     }
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+}
+
+internal fun playgroundStatusText(
+    connected: Boolean,
+    hasInstalledChatModel: Boolean,
+    activeModel: String?,
+    warmModel: String?,
+): String = when {
+    !connected -> "○ Connecting to runtime…"
+    activeModel == null && !hasInstalledChatModel ->
+        "● Connected · no model installed — download one first"
+    activeModel == null -> "● Connected · no model selected — choose one in Runtime"
+    warmModel != null -> "● Connected · $warmModel (warm)"
+    else -> "● Connected · $activeModel (loads on first message)"
 }

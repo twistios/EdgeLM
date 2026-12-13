@@ -118,4 +118,23 @@ interface IEdgeLMService {
      * Appended at the end for ABI stability.
      */
     long startAudioStream(String prompt, in ParcelFileDescriptor pcm, ITokenCallback callback);
+
+    /** Read the app-wide generation limit. Appended for ABI stability. */
+    int getBaseGenerationLimit();
+
+    /**
+     * Change the app-wide generation limit. Only calls from the Runtime app UID are accepted.
+     * Appended for ABI stability.
+     */
+    void setBaseGenerationLimit(int maxTokens);
+
+    /** Bind a positive output-token limit to a session owned by the calling UID. */
+    void setSessionGenerationLimit(String sessionId, int maxTokens);
+
+    /** Remove the calling UID's output-token limit for this session. */
+    void clearSessionGenerationLimit(String sessionId);
+
+    /** Submit a chat turn with an optional lower output-token limit. */
+    long submitWithLimit(String model, String sessionId, String prompt, int priority,
+                         int turnMaxTokens, ITokenCallback callback);
 }

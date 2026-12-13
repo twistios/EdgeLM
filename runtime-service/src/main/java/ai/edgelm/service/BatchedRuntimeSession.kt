@@ -69,6 +69,7 @@ class BatchedRuntimeSession private constructor(
         sessionId: String,
         prompt: String,
         priority: AIScheduler.Priority,
+        maxOutputTokens: Int,
         onToken: (String) -> Unit,
         isCancelled: () -> Boolean,
     ): EdgeLMHttpServer.GenStats {
@@ -92,7 +93,7 @@ class BatchedRuntimeSession private constructor(
         val started = System.currentTimeMillis()
         synchronized(lock) {
             while (running) {
-                if (NativeBridge.batchedSubmit(rtHandle, uid, sid, prompt, sink)) {
+                if (NativeBridge.batchedSubmit(rtHandle, uid, sid, prompt, maxOutputTokens, sink)) {
                     active.add(Active(uid, sid, priority))
                     applyPreemptionLocked()
                     lock.notifyAll()                 // wake the driver

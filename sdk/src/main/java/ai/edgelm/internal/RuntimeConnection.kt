@@ -95,15 +95,31 @@ internal class RuntimeConnection(private val context: Context) {
     }
 
     /** Turn one AIDL streaming request into a cold Flow<String>. */
-    fun stream(model: String, sessionId: String, prompt: String, priority: Int): Flow<String> = callbackFlow {
+    fun stream(
+        model: String,
+        sessionId: String,
+        prompt: String,
+        priority: Int,
+        turnMaxTokens: Int?,
+    ): Flow<String> = callbackFlow {
         val svc = awaitService()   // throws EdgeLMUnavailableException instead of hanging
         val cb = object : ITokenCallback.Stub() {
             override fun onTokens(chunk: String) { trySend(chunk) }
             override fun onDone(tokenCount: Int, elapsedMs: Long) { close() }
             override fun onError(message: String) { close(RuntimeException(message)) }
         }
-        val requestId = svc.submit(model, sessionId, prompt, priority, cb)
+        val requestId = if (turnMaxTokens == null) {
+            svc.submit(model, sessionId, prompt, priority, cb)
+        } else {
+            svc.submitWithLimit(model, sessionId, prompt, priority, turnMaxTokens, cb)
+        }
         awaitClose { runCatching { svc.cancel(requestId) } }
+    }
+
+    suspend fun setSessionTokenLimit(sessionId: String, maxTokens: Int?) {
+        val svc = awaitService()
+        if (maxTokens == null) svc.clearSessionGenerationLimit(sessionId)
+        else svc.setSessionGenerationLimit(sessionId, maxTokens)
     }
 
     /**

@@ -20,7 +20,13 @@ object NativeBridge {
      * [sessionId] "" = stateless; a stable id continues that conversation's KV.
      * Returns the number of tokens produced. Blocking; call off the main thread.
      */
-    external fun generate(handle: Long, sessionId: String, prompt: String, sink: TokenSink): Int
+    external fun generate(
+        handle: Long,
+        sessionId: String,
+        prompt: String,
+        maxOutputTokens: Int,
+        sink: TokenSink,
+    ): Int
 
     /** Cooperative cancel of the in-flight generation on [handle]. */
     external fun cancel(handle: Long)
@@ -62,7 +68,13 @@ object NativeBridge {
 
     /** Generate a response about [image] (raw jpg/png/... bytes), streaming into [sink].
      *  Returns tokens produced, or 0 if the lib was built without -DEDGELM_VISION. Blocking. */
-    external fun visionGenerate(handle: Long, prompt: String, image: ByteArray, sink: TokenSink): Int
+    external fun visionGenerate(
+        handle: Long,
+        prompt: String,
+        image: ByteArray,
+        maxOutputTokens: Int,
+        sink: TokenSink,
+    ): Int
 
     external fun unloadVisionModel(handle: Long)
 
@@ -113,7 +125,7 @@ object NativeBridge {
 
     /** Queue a generation on a sequence for (uid, sessionId). false = pool full / disabled. */
     external fun batchedSubmit(rtHandle: Long, uid: Int, sessionId: String, prompt: String,
-                               sink: BatchedRequestSink): Boolean
+                               maxOutputTokens: Int, sink: BatchedRequestSink): Boolean
 
     /** Advance one batched decode step; returns the number of still-active sequences. */
     external fun batchedStep(rtHandle: Long): Int

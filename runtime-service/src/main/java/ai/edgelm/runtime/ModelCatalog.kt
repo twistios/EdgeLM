@@ -2,6 +2,7 @@ package ai.edgelm.runtime
 
 import android.content.Context
 import java.io.File
+import kotlin.math.ceil
 
 /**
  * A single downloadable model in the EdgeLM catalog.
@@ -52,6 +53,7 @@ data class ModelSpec(
     // image features into the LLM's token space (llama.cpp mtmd). See docs/PHASE2-VISION.md. ---
     val mmprojUrl: String? = null,
     val mmprojSizeMb: Int? = null,
+    val imported: Boolean = false,
 )
 
 /**
@@ -60,6 +62,20 @@ data class ModelSpec(
  */
 object ModelCatalog {
     val models: List<ModelSpec> = listOf(
+        ModelSpec(
+            id = "smollm2-135m-instruct",
+            name = "SmolLM2 135M Instruct",
+            params = "135M", quant = "Q4_K_M", sizeMb = 101, ctx = "8.2K",
+            minRamMb = ceil(101 * 1.5).toLong().coerceIn(512, Int.MAX_VALUE.toLong()).toInt(), license = "Apache-2.0",
+            blurb = "The (actually) lightest, fastest model in the catalog — clears 30+ tok/s on most " +
+                    "phones. Great for instant replies, autocomplete and simple tasks; not " +
+                    "meant for deep reasoning or long-form writing.",
+            useCase = "Ultra-low-latency autocomplete, quick replies, and simple text tasks on any device.",
+            simpleName = "Basic Instant Assistant",
+            simpleTagline = "The (actually) fastest option — instant replies for short, simple questions.",
+            url = "https://huggingface.co/unsloth/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q4_K_M.gguf?download=true",
+            sha256 = "ed5fa30c487b282ec156c29062f1222e5c20875a944ac98289dbd242e947f747"
+        ),
         ModelSpec(
             id = "smollm2-360m-instruct",
             name = "SmolLM2 360M Instruct",
@@ -373,6 +389,16 @@ object ModelCatalog {
 
     fun byId(id: String?): ModelSpec? = models.firstOrNull { it.id == id }
 
+    /** Built-in catalog plus GGUF files imported by this user on this device. */
+    fun allModels(ctx: Context): List<ModelSpec> =
+        models + ImportedModelStore.models(
+            File(ctx.filesDir, "models"),
+            File(ctx.filesDir, "imported_models"),
+        )
+
+    fun byId(ctx: Context, id: String?): ModelSpec? =
+        byId(id) ?: allModels(ctx).firstOrNull { it.id == id }
+
     /**
      * The model to suggest by default. We recommend the **1B** — the best balance of
      * speed (snappy on-device tok/s) and quality for most phones — rather than the
@@ -490,7 +516,7 @@ object ModelCatalog {
             false -> false
             null  -> device.has64BitAbi && device.likelyLiteRtGpuCapable
         }
-        return models.filter { spec ->
+        return allModels(ctx).filter { spec ->
             if (kind != null && spec.kind != kind) return@filter false
             val litertOnly = spec.format == "litertlm" && spec.url.isEmpty()
             !litertOnly || litertRunnable
@@ -601,6 +627,7 @@ object ModelStore {
     /** Remove an installed model (any format variant); if it was active, clear the pointer. */
     fun remove(ctx: Context, id: String) {
         FORMAT_EXTS.forEach { File(modelsDir(ctx), "$id.$it").delete() }
+        ImportedModelStore.remove(modelsDir(ctx), File(ctx.filesDir, "imported_models"), id)
         // The projector is a separate file and was previously left behind — over a gigabyte
         // of orphaned data per removed vision/audio model, invisible to the user. Take the
         // quantized variants too, or a side-loaded one survives "Remove" and silently

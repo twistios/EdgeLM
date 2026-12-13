@@ -106,8 +106,10 @@ class LiteRtEngine(private val appContext: Context? = null) : InferenceEngine {
         session: InferenceEngine.Session,
         sessionId: String,
         prompt: String,
+        maxOutputTokens: Int,
         sink: InferenceEngine.TokenSink,
     ): Int {
+        require(maxOutputTokens > 0) { "maxOutputTokens must be positive" }
         val convo = (session as LiteRtSession).conversation(sessionId)
         var produced = 0     // streamed chunks (may be per-token OR one/few large chunks)
         var charCount = 0    // total output chars → token estimate when the API isn't per-token
@@ -131,7 +133,7 @@ class LiteRtEngine(private val appContext: Context? = null) : InferenceEngine {
             override fun onError(throwable: Throwable) {
                 Log.e(TAG, "generation error", throwable); done.countDown()
             }
-        })
+        }, maxOutputToken = maxOutputTokens)
         // Block this worker thread until streaming completes (with a safety timeout).
         if (!done.await(5, TimeUnit.MINUTES)) Log.w(TAG, "generation timed out after 5 min")
         // Report DECODE tok/s (excludes prefill / first-token latency) alongside overall, so short

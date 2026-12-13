@@ -24,7 +24,8 @@ VisionModel* load_vision_model(const char* model_path, const char* mmproj_path);
 // The image marker is inserted into the prompt internally. Streams text into [sink].
 // Returns tokens produced. Blocking.
 int vision_generate(VisionModel* m, const std::string& prompt,
-                    const uint8_t* image, int image_len, const Sink& sink);
+                    const uint8_t* image, int image_len, int max_output_tokens,
+                    const Sink& sink);
 
 void unload_vision_model(VisionModel* m);
 

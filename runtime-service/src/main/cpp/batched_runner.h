@@ -45,7 +45,7 @@ public:
     // into [sink] from the driver thread. Returns false if no sequence is available.
     // Thread-safe.
     bool submit(uint32_t uid, const std::string& session_id,
-                const std::string& prompt, const Sink& sink);
+                const std::string& prompt, int max_output_tokens, const Sink& sink);
 
     // One scheduling step: assemble a batch (pending prefills + one decode token per
     // active, non-paused sequence), decode once, sample + stream each sequence's next
@@ -80,6 +80,8 @@ private:
         bool         paused     = false;
         bool         cancel     = false;
         bool         needs_prefill = true;
+        bool         finish_after_decode = false;
+        int          max_output_tokens = 0;
         std::vector<llama_token> prefill;   // formatted prompt tokens (system + turn)
         llama_token  next_token = 0;        // token to feed next step (post-prefill)
         // emit machinery (mirrors generate(): UTF-8 boundary + stop-marker holdback)

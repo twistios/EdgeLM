@@ -7,6 +7,7 @@
 #include "mtmd-helper.h"
 
 #include <android/log.h>
+#include <algorithm>
 #include <vector>
 #include <chrono>
 #include <map>
@@ -119,8 +120,9 @@ VisionModel* load_vision_model(const char* model_path, const char* mmproj_path) 
 }
 
 int vision_generate(VisionModel* m, const std::string& prompt,
-                    const uint8_t* image, int image_len, const Sink& sink) {
-    if (!m || !m->mctx) return 0;
+                    const uint8_t* image, int image_len, int max_output_tokens,
+                    const Sink& sink) {
+    if (!m || !m->mctx || max_output_tokens <= 0) return 0;
     const llama_vocab* vocab = llama_model_get_vocab(m->model);
 
     // Wipe the KV cache before every call. We always evaluate starting at n_past = 0, so
@@ -214,7 +216,8 @@ int vision_generate(VisionModel* m, const std::string& prompt,
     { llama_token t[4]; if (llama_tokenize(vocab, "<|im_end|>", 10, t, 4, false, true) == 1) im_end = t[0]; }
 
     int produced = 0; char piece[256];
-    const int max_tokens = 256;
+    const int remaining_context = std::max(0, (int)n_ctx - (int)new_past);
+    const int max_tokens = std::min({256, max_output_tokens, remaining_context});
     for (int i = 0; i < max_tokens; ++i) {
         if (sink.is_cancelled && sink.is_cancelled()) break;
         llama_token tok = llama_sampler_sample(smpl, m->ctx, -1);

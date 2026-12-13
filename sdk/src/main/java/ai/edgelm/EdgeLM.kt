@@ -76,7 +76,34 @@ object EdgeLM {
         priority: Int = INTERACTIVE,
     ): Flow<String> {
         val conn = connection ?: error("Call EdgeLM.initialize(context) first")
-        return conn.stream(model, sessionId, prompt, priority)
+        return conn.stream(model, sessionId, prompt, priority, null)
+    }
+
+    /**
+     * Stream a completion with a per-turn output-token limit. The Runtime caps this at the
+     * configured session and app limits. The existing [chat] overload remains unchanged.
+     */
+    fun chat(
+        model: String,
+        prompt: String,
+        sessionId: String = "",
+        priority: Int = INTERACTIVE,
+        turnMaxTokens: Int,
+    ): Flow<String> {
+        require(turnMaxTokens > 0) { "turnMaxTokens must be a positive integer" }
+        val conn = connection ?: error("Call EdgeLM.initialize(context) first")
+        return conn.stream(model, sessionId, prompt, priority, turnMaxTokens)
+    }
+
+    /**
+     * Set or clear the optional output-token limit bound to [sessionId]. Pass `null` to remove
+     * the session override and fall back to the app-wide limit. Configure it before chat turns.
+     */
+    suspend fun setSessionTokenLimit(sessionId: String, maxTokens: Int?) {
+        require(sessionId.isNotBlank()) { "sessionId must not be blank" }
+        require(maxTokens == null || maxTokens > 0) { "maxTokens must be a positive integer" }
+        val conn = connection ?: error("Call EdgeLM.initialize(context) first")
+        conn.setSessionTokenLimit(sessionId, maxTokens)
     }
 
     // ---- Multimodal: vision + speech (Phase 2) --------------------------------

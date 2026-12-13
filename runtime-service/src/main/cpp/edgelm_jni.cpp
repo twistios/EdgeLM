@@ -83,7 +83,8 @@ Java_ai_edgelm_service_NativeBridge_loadModel(JNIEnv* env, jobject, jstring jpat
 
 JNIEXPORT jint JNICALL
 Java_ai_edgelm_service_NativeBridge_generate(JNIEnv* env, jobject,
-                                             jlong handle, jstring jsession, jstring jprompt, jobject jsink) {
+                                             jlong handle, jstring jsession, jstring jprompt,
+                                             jint maxOutputTokens, jobject jsink) {
     auto* m = reinterpret_cast<edgelm::Model*>(handle);
     if (!m) return 0;
 
@@ -104,7 +105,7 @@ Java_ai_edgelm_service_NativeBridge_generate(JNIEnv* env, jobject,
     };
     sink.is_cancelled = []() -> bool { return false; };   // cancel handled via request_cancel
 
-    int produced = edgelm::generate(m, sessionId, prompt, sink);  // blocks until this lane finishes
+    int produced = edgelm::generate(m, sessionId, prompt, (int)maxOutputTokens, sink);
     env->DeleteGlobalRef(gsink);
     return produced;
 }
@@ -234,7 +235,8 @@ Java_ai_edgelm_service_NativeBridge_loadVisionModel(JNIEnv* env, jobject, jstrin
 
 JNIEXPORT jint JNICALL
 Java_ai_edgelm_service_NativeBridge_visionGenerate(JNIEnv* env, jobject,
-                                                   jlong handle, jstring jprompt, jbyteArray jimage, jobject jsink) {
+                                                   jlong handle, jstring jprompt, jbyteArray jimage,
+                                                   jint maxOutputTokens, jobject jsink) {
 #ifdef EDGELM_VISION
     auto* m = reinterpret_cast<edgelm::VisionModel*>(handle);
     if (!m || !jimage || !jsink) return 0;
@@ -253,9 +255,10 @@ Java_ai_edgelm_service_NativeBridge_visionGenerate(JNIEnv* env, jobject,
     };
     sink.is_cancelled = [env, jsink, isCanc]() -> bool { return env->CallBooleanMethod(jsink, isCanc) == JNI_TRUE; };
 
-    return edgelm::vision_generate(m, prompt, img.data(), (int)len, sink);
+    return edgelm::vision_generate(m, prompt, img.data(), (int)len,
+                                   (int)maxOutputTokens, sink);
 #else
-    (void)env; (void)handle; (void)jprompt; (void)jimage; (void)jsink; return 0;
+    (void)env; (void)handle; (void)jprompt; (void)jimage; (void)maxOutputTokens; (void)jsink; return 0;
 #endif
 }
 
@@ -325,7 +328,8 @@ Java_ai_edgelm_service_NativeBridge_batchedCreate(JNIEnv*, jobject, jlong modelH
 
 JNIEXPORT jboolean JNICALL
 Java_ai_edgelm_service_NativeBridge_batchedSubmit(JNIEnv* env, jobject, jlong rtHandle,
-                                                  jint uid, jstring jsid, jstring jprompt, jobject jsink) {
+                                                  jint uid, jstring jsid, jstring jprompt,
+                                                  jint maxOutputTokens, jobject jsink) {
 #ifdef EDGELM_BATCHED
     auto* rt = reinterpret_cast<edgelm::BatchedRuntime*>(rtHandle);
     if (!rt || !jsink) return JNI_FALSE;
@@ -360,11 +364,11 @@ Java_ai_edgelm_service_NativeBridge_batchedSubmit(JNIEnv* env, jobject, jlong rt
         e->DeleteGlobalRef(gsink);                  // last use of the sink — free the global ref
     };
 
-    const bool ok = rt->submit((uint32_t)uid, sid, prompt, s);
+    const bool ok = rt->submit((uint32_t)uid, sid, prompt, (int)maxOutputTokens, s);
     if (!ok) env->DeleteGlobalRef(gsink);           // not queued → free now (lambdas won't run)
     return ok ? JNI_TRUE : JNI_FALSE;
 #else
-    (void)env; (void)rtHandle; (void)uid; (void)jsid; (void)jprompt; (void)jsink; return JNI_FALSE;
+    (void)env; (void)rtHandle; (void)uid; (void)jsid; (void)jprompt; (void)maxOutputTokens; (void)jsink; return JNI_FALSE;
 #endif
 }
 

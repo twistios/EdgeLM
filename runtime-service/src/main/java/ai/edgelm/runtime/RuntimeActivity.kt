@@ -11,14 +11,21 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.provider.OpenableColumns
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.Button
+import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -34,6 +41,7 @@ import android.view.animation.AccelerateInterpolator
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -43,6 +51,9 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import ai.edgelm.contract.IEdgeLMService
+import ai.edgelm.service.GenerationLimitPolicy
+import java.io.File
+import java.io.IOException
 
 /**
  * Landing screen + model picker for the EdgeLM Runtime app.
@@ -90,6 +101,11 @@ class RuntimeActivity : ComponentActivity() {
     private lateinit var engineLabelView: TextView     // "Engine: CPU / GPU · <device>"
     private lateinit var modeToggle: TextView
     private lateinit var modelsHeading: TextView
+    private lateinit var generationLimitSection: LinearLayout
+    private lateinit var generationLimitInput: EditText
+    private lateinit var generationLimitStatus: TextView
+    private lateinit var generationLimitSaveButton: Button
+    private var savingGenerationLimit = false
     private var deviceRamMb: Int = 0
 
     /** Per-model card widgets we mutate on state changes. */
@@ -101,11 +117,23 @@ class RuntimeActivity : ComponentActivity() {
     )
     private val rows = LinkedHashMap<String, Row>()
 
+    private val pickModel = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) importGguf(uri)
+    }
+
     private val conn = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-            service = IEdgeLMService.Stub.asInterface(binder); refresh()
+            service = IEdgeLMService.Stub.asInterface(binder)
+            if (GenerationLimitPolicy.showGenerationLimitSetting(simpleMode)) loadGenerationLimit()
+            refresh()
         }
-        override fun onServiceDisconnected(name: ComponentName?) { service = null }
+        override fun onServiceDisconnected(name: ComponentName?) {
+            service = null
+            if (::generationLimitSection.isInitialized && generationLimitSection.visibility == View.VISIBLE) {
+                setGenerationLimitStatus(getString(R.string.generation_limit_service_unavailable), true)
+                updateGenerationLimitSaveButton()
+            }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -202,6 +230,102 @@ class RuntimeActivity : ComponentActivity() {
         }
         root.addView(engineLabelView)
 
+        generationLimitSection = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(
+                dimensionDp(R.dimen.generation_limit_card_horizontal_padding),
+                dimensionDp(R.dimen.generation_limit_card_vertical_padding),
+                dimensionDp(R.dimen.generation_limit_card_horizontal_padding),
+                dimensionDp(R.dimen.generation_limit_card_vertical_padding),
+            )
+            background = cardBg()
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                topMargin = dimensionDp(R.dimen.generation_limit_section_top_margin)
+            }
+        }
+        generationLimitSection.addView(labelDimension(
+            getString(R.string.generation_limit_title),
+            R.dimen.generation_limit_title_text_size, mist, true,
+        ))
+        generationLimitSection.addView(labelDimension(
+            getString(R.string.generation_limit_explanation),
+            R.dimen.generation_limit_explanation_text_size, fog, false,
+        ).apply {
+            setPadding(
+                0,
+                dimensionDp(R.dimen.generation_limit_explanation_top_padding),
+                0,
+                dimensionDp(R.dimen.generation_limit_explanation_bottom_padding),
+            )
+        })
+
+        val limitInputRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        generationLimitInput = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            isSingleLine = true
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, resources.getDimension(R.dimen.generation_limit_input_text_size))
+            setTextColor(mist)
+            setHintTextColor(steel)
+            hint = getString(R.string.generation_limit_hint)
+            setPadding(
+                dimensionDp(R.dimen.generation_limit_input_horizontal_padding),
+                dimensionDp(R.dimen.generation_limit_input_vertical_padding),
+                dimensionDp(R.dimen.generation_limit_input_horizontal_padding),
+                dimensionDp(R.dimen.generation_limit_input_vertical_padding),
+            )
+            background = ghostBg()
+            contentDescription = getString(R.string.generation_limit_input_description)
+            layoutParams = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
+        }
+        limitInputRow.addView(generationLimitInput)
+        limitInputRow.addView(labelDimension(
+            getString(R.string.generation_limit_unit),
+            R.dimen.generation_limit_unit_text_size, fog, false,
+        ).apply {
+            setPadding(dimensionDp(R.dimen.generation_limit_unit_start_padding), 0, 0, 0)
+        })
+        generationLimitSection.addView(limitInputRow)
+
+        generationLimitSaveButton = Button(this).apply {
+            text = getString(R.string.generation_limit_save)
+            isAllCaps = false
+            setTypeface(typeface, Typeface.BOLD)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, resources.getDimension(R.dimen.generation_limit_save_text_size))
+            setTextColor(getColor(R.color.obsidian))
+            background = pillBg()
+            stateListAnimator = null
+            layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                topMargin = dimensionDp(R.dimen.generation_limit_save_top_margin)
+            }
+            setOnClickListener { saveGenerationLimit() }
+        }
+        generationLimitSection.addView(generationLimitSaveButton)
+        generationLimitStatus = labelDimension(
+            getString(R.string.generation_limit_connecting),
+            R.dimen.generation_limit_status_text_size, steel, false,
+        ).apply {
+            setPadding(0, dimensionDp(R.dimen.generation_limit_status_top_padding), 0, 0)
+        }
+        generationLimitSection.addView(generationLimitStatus)
+        generationLimitInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                val valid = GenerationLimitPolicy.parsePositiveLimit(s?.toString().orEmpty()) != null
+                generationLimitInput.error = if (valid) null else getString(R.string.generation_limit_invalid)
+                if (!valid) setGenerationLimitStatus(getString(R.string.generation_limit_invalid), true)
+                else if (!savingGenerationLimit) {
+                    setGenerationLimitStatus(getString(R.string.generation_limit_unsaved), false)
+                }
+                updateGenerationLimitSaveButton()
+            }
+        })
+        root.addView(generationLimitSection)
+
         // Section heading row: title + Simple/Advanced toggle.
         val headingRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -211,6 +335,14 @@ class RuntimeActivity : ComponentActivity() {
             layoutParams = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
         }
         headingRow.addView(modelsHeading)
+        headingRow.addView(label("＋ Import", 12.5f, green, true).apply {
+            contentDescription = "Import a GGUF model"
+            isFocusable = true
+            setPadding(dp(9), dp(8), dp(9), dp(8))
+            background = ghostGreenBg()
+            layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(4) }
+            setOnClickListener { pickModel.launch(arrayOf("*/*")) }
+        })
         modeToggle = label("", 13f, green, false).apply {
             setPadding(dp(10), dp(6), dp(6), dp(6))
             setOnClickListener {
@@ -288,8 +420,80 @@ class RuntimeActivity : ComponentActivity() {
         else             { playgroundBtn.text = playgroundNormalText(); playgroundBtn.isEnabled = true }
         ramLine.visibility = if (!simpleMode && deviceRamMb > 0) View.VISIBLE else View.GONE
         if (deviceRamMb > 0) ramLine.text = "This device: ${gb(deviceRamMb.toLong() * 1024 * 1024)} GB RAM"
+        val showGenerationLimit = GenerationLimitPolicy.showGenerationLimitSetting(simpleMode)
+        generationLimitSection.visibility = if (showGenerationLimit) View.VISIBLE else View.GONE
+        if (showGenerationLimit) {
+            if (service != null) loadGenerationLimit()
+            else {
+                setGenerationLimitStatus(getString(R.string.generation_limit_connecting), false)
+                updateGenerationLimitSaveButton()
+            }
+        }
         renderModels()
         refresh()
+    }
+
+    private fun loadGenerationLimit() {
+        val runtime = service
+        if (runtime == null) {
+            setGenerationLimitStatus(getString(R.string.generation_limit_service_unavailable), true)
+            updateGenerationLimitSaveButton()
+            return
+        }
+        generationLimitSaveButton.isEnabled = false
+        setGenerationLimitStatus(getString(R.string.generation_limit_loading), false)
+        try {
+            val value = runtime.baseGenerationLimit
+            generationLimitInput.setText(value.toString())
+            generationLimitInput.error = null
+            setGenerationLimitStatus(getString(R.string.generation_limit_loaded, value), false)
+        } catch (_: Exception) {
+            setGenerationLimitStatus(getString(R.string.generation_limit_load_failed), true)
+        }
+        updateGenerationLimitSaveButton()
+    }
+
+    private fun saveGenerationLimit() {
+        val value = GenerationLimitPolicy.parsePositiveLimit(generationLimitInput.text.toString())
+        if (value == null) {
+            generationLimitInput.error = getString(R.string.generation_limit_invalid)
+            setGenerationLimitStatus(getString(R.string.generation_limit_invalid), true)
+            updateGenerationLimitSaveButton()
+            return
+        }
+        val runtime = service
+        if (runtime == null) {
+            setGenerationLimitStatus(getString(R.string.generation_limit_service_unavailable), true)
+            updateGenerationLimitSaveButton()
+            return
+        }
+
+        savingGenerationLimit = true
+        updateGenerationLimitSaveButton()
+        try {
+            runtime.setBaseGenerationLimit(value)
+            val confirmedValue = runtime.baseGenerationLimit
+            generationLimitInput.setText(confirmedValue.toString())
+            generationLimitInput.error = null
+            setGenerationLimitStatus(getString(R.string.generation_limit_saved, confirmedValue), false)
+        } catch (_: Exception) {
+            setGenerationLimitStatus(getString(R.string.generation_limit_save_failed), true)
+        } finally {
+            savingGenerationLimit = false
+            updateGenerationLimitSaveButton()
+        }
+    }
+
+    private fun updateGenerationLimitSaveButton() {
+        if (!::generationLimitSaveButton.isInitialized) return
+        generationLimitSaveButton.isEnabled = service != null && !savingGenerationLimit &&
+            GenerationLimitPolicy.parsePositiveLimit(generationLimitInput.text.toString()) != null
+    }
+
+    private fun setGenerationLimitStatus(message: String, isError: Boolean) {
+        if (!::generationLimitStatus.isInitialized) return
+        generationLimitStatus.text = message
+        generationLimitStatus.setTextColor(if (isError) getColor(R.color.generation_limit_error) else steel)
     }
 
     /** Rebuilds the models section for the current mode. */
@@ -397,10 +601,15 @@ class RuntimeActivity : ComponentActivity() {
         if (simple) {
             // Plain language only: friendly speed word + download size, then a
             // jargon-free one-liner. No model names, params, context, or RAM figures.
-            card.addView(label("${ModelCatalog.hintFor(spec)}  ·  ${fmtMb(ModelCatalog.totalSizeMb(spec))} to download",
+            val sizeSummary = if (spec.imported) "Imported · ${fmtMb(spec.sizeMb)} stored locally"
+                else "${ModelCatalog.hintFor(spec)}  ·  ${fmtMb(ModelCatalog.totalSizeMb(spec))} to download"
+            card.addView(label(sizeSummary,
                 12.5f, steel, false).apply { setPadding(0, dp(7), 0, 0) })
             if (!ModelCatalog.fitsDevice(spec, deviceRamMb)) {
-                card.addView(label("Not available on this phone — ${ModelCatalog.ramRequirement(spec)}.",
+                val memoryWarning = if (spec.imported)
+                    "This model may exceed this phone's memory — ${ModelCatalog.ramRequirement(spec)} (estimate)."
+                else "Not available on this phone — ${ModelCatalog.ramRequirement(spec)}."
+                card.addView(label(memoryWarning,
                     12f, amber, false).apply { setPadding(0, dp(5), 0, 0) })
             }
             card.addView(label(spec.simpleTagline, 13f, fog, false).apply { setPadding(0, dp(8), 0, dp(2)) })
@@ -408,8 +617,10 @@ class RuntimeActivity : ComponentActivity() {
             val sizeText = if (ModelCatalog.needsProjector(spec))
                 "${fmtMb(ModelCatalog.totalSizeMb(spec))} (model + projector)"
             else fmtMb(spec.sizeMb)
+            val ramText = if (spec.imported) "~${gbFromMb(spec.minRamMb)} GB RAM estimated"
+                else "needs ~${gbFromMb(spec.minRamMb)} GB RAM"
             card.addView(label(
-                "$sizeText  ·  ${spec.ctx} context  ·  ${spec.license}  ·  needs ~${gbFromMb(spec.minRamMb)} GB RAM",
+                "$sizeText  ·  ${spec.ctx} context  ·  ${spec.license}  ·  $ramText",
                 12f, steel, false).apply { setPadding(0, dp(7), 0, 0) })
             if (!ModelCatalog.fitsDevice(spec, deviceRamMb)) {
                 card.addView(label(
@@ -526,7 +737,7 @@ class RuntimeActivity : ComponentActivity() {
         maybeCalibrate()
 
         val downloadingId = activeDownloadId
-        for (spec in ModelCatalog.models) {
+        for (spec in ModelCatalog.allModels(this)) {
             val row = rows[spec.id] ?: continue
             val installed = ModelStore.isInstalled(this, spec.id)
             val isActive = spec.id == activeId
@@ -644,6 +855,56 @@ class RuntimeActivity : ComponentActivity() {
 
     // ---- Actions --------------------------------------------------------------
 
+    private fun importGguf(uri: Uri) {
+        statusView.text = "Importing GGUF…"
+        statusView.setTextColor(steel)
+        Thread {
+            val result = try {
+                val name = documentName(uri)
+                val input = contentResolver.openInputStream(uri)
+                    ?: throw IOException("The selected file could not be opened.")
+                Result.success(
+                    ImportedModelStore.importModel(
+                        displayName = name,
+                        input = input,
+                        modelsDirectory = File(filesDir, "models"),
+                        metadataDirectory = File(filesDir, "imported_models"),
+                    )
+                )
+            } catch (exception: Exception) {
+                Result.failure(exception)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val imported = result.getOrNull()
+                if (imported != null) {
+                    kindFilter = "chat"
+                    lastFinishedId = imported.id
+                    finishedMsg = "Imported from this device"
+                    renderModels()
+                    refresh()
+                } else {
+                    refresh()
+                    android.app.AlertDialog.Builder(this)
+                        .setTitle("Couldn't import GGUF")
+                        .setMessage(result.exceptionOrNull()?.message ?: "Choose a valid GGUF file and try again.")
+                        .setPositiveButton("OK", null)
+                        .show()
+                }
+            }
+        }.start()
+    }
+
+    private fun documentName(uri: Uri): String {
+        val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (!cursor.moveToFirst()) null else {
+                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (index >= 0) cursor.getString(index) else null
+            }
+        }
+        return name ?: uri.lastPathSegment?.substringAfterLast('/') ?: "imported.gguf"
+    }
+
     /** Run a blocking Binder call off the UI thread, then refresh. reloadModel/
      *  unloadModel do heavy native work; calling them on the main thread ANRs. */
     private fun runtimeCall(work: (IEdgeLMService) -> Unit) {
@@ -685,6 +946,7 @@ class RuntimeActivity : ComponentActivity() {
         ModelStore.remove(this, spec.id)
         if (wasActive) runtimeCall { it.unloadModel() }  // nothing active now
         if (lastFinishedId == spec.id) { lastFinishedId = null; finishedMsg = null }
+        renderModels()
         refresh()
     }
 
@@ -734,6 +996,13 @@ class RuntimeActivity : ComponentActivity() {
 
     private fun label(s: String, size: Float, color: Int, bold: Boolean) = TextView(this).apply {
         text = s; textSize = size; setTextColor(color); if (bold) setTypeface(typeface, Typeface.BOLD)
+    }
+
+    private fun labelDimension(s: String, sizeResourceId: Int, color: Int, bold: Boolean) = TextView(this).apply {
+        text = s
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, resources.getDimension(sizeResourceId))
+        setTextColor(color)
+        if (bold) setTypeface(typeface, Typeface.BOLD)
     }
     private fun centered(v: TextView) = v.apply {
         gravity = Gravity.CENTER_HORIZONTAL
@@ -802,4 +1071,6 @@ class RuntimeActivity : ComponentActivity() {
     private fun gbFromMb(mb: Int) = "%.1f".format(mb / 1024.0)
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun dimensionDp(resourceId: Int) = resources.getDimensionPixelSize(resourceId)
 }
